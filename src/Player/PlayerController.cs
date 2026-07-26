@@ -10,18 +10,18 @@ public partial class PlayerController : Node2D
     [Export] public float Radius { get; set; } = 6f;
 
     public bool IsPiloting { get; private set; } = false;
+    public Inventory Inventory { get; } = new Inventory(12);
 
+    private bool _showInventoryUI = false;
     private ShipGridManager _shipManager = null!;
     private Camera2D _camera = null!;
     private Vector2I? _currentPilotSeatCoords = null;
 
     public override void _Ready()
     {
-        // PlayerController is a child of RigidBody2D, whose parent is ShipGridManager
         _shipManager = GetParent().GetParent<ShipGridManager>();
         _camera = _shipManager.GetNode<Camera2D>("ShipRigidBody/FlightCamera");
 
-        // Start player near center of ship
         Position = new Vector2(
             _shipManager.GridWidth * _shipManager.TileSize * 0.5f,
             _shipManager.GridHeight * _shipManager.TileSize * 0.5f + 20f
@@ -34,7 +34,6 @@ public partial class PlayerController : Node2D
 
         if (IsPiloting)
         {
-            // Lock player position directly onto the pilot seat
             if (_currentPilotSeatCoords.HasValue)
             {
                 float tileSize = _shipManager.TileSize;
@@ -46,7 +45,6 @@ public partial class PlayerController : Node2D
             return;
         }
 
-        // --- Walking Movement (Ship Local Space) ---
         Vector2 inputDir = Vector2.Zero;
         if (Input.IsKeyPressed(Key.W)) inputDir.Y -= 1f;
         if (Input.IsKeyPressed(Key.S)) inputDir.Y += 1f;
@@ -69,21 +67,18 @@ public partial class PlayerController : Node2D
         int gx = Mathf.FloorToInt(targetPos.X / tileSize);
         int gy = Mathf.FloorToInt(targetPos.Y / tileSize);
 
-        if (!IsWithinGrid(gx, gy))
-            return currentPos;
+        if (!IsWithinGrid(gx, gy)) return currentPos;
 
         var tile = _shipManager.Grid.GetTile(gx, gy);
 
         if (tile.IsSolid || !tile.IsWalkable)
         {
-            // Slide on X axis
             Vector2 slideX = new Vector2(targetPos.X, currentPos.Y);
             int gxX = Mathf.FloorToInt(slideX.X / tileSize);
             int gyX = Mathf.FloorToInt(slideX.Y / tileSize);
             if (IsWithinGrid(gxX, gyX) && _shipManager.Grid.GetTile(gxX, gyX).IsWalkable && !_shipManager.Grid.GetTile(gxX, gyX).IsSolid)
                 return slideX;
 
-            // Slide on Y axis
             Vector2 slideY = new Vector2(currentPos.X, targetPos.Y);
             int gxY = Mathf.FloorToInt(slideY.X / tileSize);
             int gyY = Mathf.FloorToInt(slideY.Y / tileSize);
@@ -108,6 +103,12 @@ public partial class PlayerController : Node2D
             if (keyEvent.Keycode == Key.F)
             {
                 TogglePilotingState();
+                GetViewport().SetInputAsHandled();
+            }
+            else if (keyEvent.Keycode == Key.Tab)
+            {
+                _showInventoryUI = !_showInventoryUI;
+                QueueRedraw();
                 GetViewport().SetInputAsHandled();
             }
         }
@@ -179,6 +180,24 @@ public partial class PlayerController : Node2D
             if (nearSeat)
             {
                 DrawString(ThemeDB.FallbackFont, new Vector2(-12, -12), "[F] Pilot", HorizontalAlignment.Left, -1, 10, Colors.Yellow);
+            }
+        }
+
+        // Draw Tab Inventory UI Overlay
+        if (_showInventoryUI)
+        {
+            Vector2 uiOrigin = new Vector2(-60, -100);
+            DrawRect(new Rect2(uiOrigin, new Vector2(120, 80)), new Color(0.05f, 0.08f, 0.12f, 0.85f), filled: true);
+            DrawRect(new Rect2(uiOrigin, new Vector2(120, 80)), Colors.Cyan, filled: false, width: 1.5f);
+            DrawString(ThemeDB.FallbackFont, uiOrigin + new Vector2(10, 15), "INVENTORY [TAB]", HorizontalAlignment.Left, -1, 9, Colors.Cyan);
+
+            int yOffset = 30;
+            for (int i = 0; i < Inventory.SlotCount && i < 4; i++)
+            {
+                var slot = Inventory.GetSlot(i);
+                string text = slot.IsEmpty ? $"Slot {i + 1}: [Empty]" : $"{slot.Item} x{slot.Quantity}";
+                DrawString(ThemeDB.FallbackFont, uiOrigin + new Vector2(10, yOffset), text, HorizontalAlignment.Left, -1, 8, slot.IsEmpty ? Colors.Gray : Colors.White);
+                yOffset += 12;
             }
         }
     }

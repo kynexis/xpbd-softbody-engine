@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using SpaceSurvival.Core;
+using SpaceSurvival.Player;
 
 namespace SpaceSurvival.World;
 
@@ -131,6 +132,10 @@ public partial class Asteroid : RigidBody2D
 
         if (tile.Health <= 0f)
         {
+            // Spawn ItemDrop in World Space when tile disintegrates!
+            ItemType dropType = tile.TileTypeId == 11 ? ItemType.GoldOre : ItemType.RockChunk;
+            SpawnItemDrop(hitTileWorldPos, dropType);
+
             Grid.SetTile(gx, gy, GridTile.Empty);
             SDF.RecalculateRegion(Grid, gx, gy, 6);
         }
@@ -141,6 +146,18 @@ public partial class Asteroid : RigidBody2D
 
         SyncVisuals();
         return true;
+    }
+    
+    private void SpawnItemDrop(Vector2 worldPos, ItemType itemType)
+    {
+        var drop = new ItemDrop
+        {
+            Item = itemType,
+            Quantity = 1,
+            GlobalPosition = worldPos
+        };
+
+        GetParent()?.AddChild(drop); // Spawn directly into World Space
     }
 
     private void SyncVisuals()
