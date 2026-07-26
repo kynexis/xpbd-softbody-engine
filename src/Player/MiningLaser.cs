@@ -24,7 +24,6 @@ public partial class MiningLaser : Node2D
 
     public override void _PhysicsProcess(double delta)
     {
-        // Bug 3 Fix: Do NOT fire if in build mode or piloting the ship!
         if (Engine.TimeScale == 0f || _player == null || _player.IsPiloting)
         {
             _isFiring = false;
@@ -57,7 +56,7 @@ public partial class MiningLaser : Node2D
         {
             Vector2 sampleWorldPos = _beamStartPos + dir * (i * stepSize);
 
-            // Bug 4 Fix: Check if laser strikes solid Ship Hull tiles FIRST
+            // 1. Check if laser strikes ANY ship structure tile (Hull, Airlock, Thrusters, Storage, etc.)
             if (_shipManager != null)
             {
                 Vector2 shipLocal = _shipManager.ToLocal(sampleWorldPos);
@@ -67,16 +66,18 @@ public partial class MiningLaser : Node2D
                 if (_shipManager.Grid.IsInBounds(sgx, sgy))
                 {
                     var shipTile = _shipManager.Grid.GetTile(sgx, sgy);
-                    if (shipTile.IsSolid)
+                    
+                    // Stop laser on any non-empty ship structure tile except open corridor (2)
+                    if (!shipTile.IsEmpty && shipTile.TileTypeId != 2)
                     {
                         _beamEndPos = sampleWorldPos;
-                        hitFound = true; // Stop laser at hull surface, 0 damage!
+                        hitFound = true; // Stop laser beam, 0 damage to ship!
                         break;
                     }
                 }
             }
 
-            // Check if laser strikes Asteroid tiles
+            // 2. Check if laser strikes Asteroid tiles
             if (spaceWorld != null)
             {
                 foreach (Node child in spaceWorld.GetChildren())
