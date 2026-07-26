@@ -27,23 +27,23 @@ public struct GridTile
     public static GridTile Empty => new GridTile();
 
     // --- Structure Tile Factories ---
-    public static GridTile CreateHull(float health = 1f) => new GridTile { TileTypeId = 1, Health = health, Flags = 1 };
-    public static GridTile CreateCorridor(float health = 1f) => new GridTile { TileTypeId = 2, Health = health, Flags = 2 };
-    public static GridTile CreateGenerator(float health = 1f, byte powerSupply = 10) => new GridTile { TileTypeId = 3, Health = health, PowerSupply = powerSupply, Flags = 4 };
-    public static GridTile CreateVent(float health = 1f) => new GridTile { TileTypeId = 4, Health = health, Flags = (byte)(2 | 8) };
-    public static GridTile CreateThrusterMain(float health = 1f) => new GridTile { TileTypeId = 5, Health = health, Flags = 16 };
-    public static GridTile CreateThrusterReverse(float health = 1f) => new GridTile { TileTypeId = 6, Health = health, Flags = 16 };
-    public static GridTile CreateThrusterStrafe(float health = 1f) => new GridTile { TileTypeId = 7, Health = health, Flags = 16 };
-    public static GridTile CreateRCS(float health = 1f) => new GridTile { TileTypeId = 8, Health = health, Flags = 16 };
-    public static GridTile CreatePilotSeat(float health = 1f) => new GridTile { TileTypeId = 9, Health = health, Flags = (byte)(2 | 32) };
+    public static GridTile CreateHull(float health = 1f) => new GridTile { TileTypeId = 1, Health = health, Flags = 1 }; // IsSolid
+    public static GridTile CreateCorridor(float health = 1f) => new GridTile { TileTypeId = 2, Health = health, Flags = 2 }; // IsWalkable
+    public static GridTile CreateGenerator(float health = 1f, byte powerSupply = 10) => new GridTile { TileTypeId = 3, Health = health, PowerSupply = powerSupply, Flags = (byte)(1 | 4) }; // IsSolid | IsPowered
+    public static GridTile CreateVent(float health = 1f) => new GridTile { TileTypeId = 4, Health = health, Flags = (byte)(2 | 8) }; // IsWalkable | IsVent
+    public static GridTile CreateThrusterMain(float health = 1f) => new GridTile { TileTypeId = 5, Health = health, Flags = (byte)(1 | 16) }; // IsSolid | IsThruster
+    public static GridTile CreateThrusterReverse(float health = 1f) => new GridTile { TileTypeId = 6, Health = health, Flags = (byte)(1 | 16) }; // IsSolid | IsThruster
+    public static GridTile CreateThrusterStrafe(float health = 1f) => new GridTile { TileTypeId = 7, Health = health, Flags = (byte)(1 | 16) }; // IsSolid | IsThruster
+    public static GridTile CreateRCS(float health = 1f) => new GridTile { TileTypeId = 8, Health = health, Flags = (byte)(1 | 16) }; // IsSolid | IsThruster
+    public static GridTile CreatePilotSeat(float health = 1f) => new GridTile { TileTypeId = 9, Health = health, Flags = (byte)(2 | 32) }; // IsWalkable | IsPilotSeat
 
-    public static GridTile CreateStorage(float health = 1f) => new GridTile { TileTypeId = 12, Health = health, Flags = (byte)(1 | 2) }; // Solid & Walkable interaction
-    public static GridTile CreateAirlock(float health = 1f) => new GridTile { TileTypeId = 15, Health = health, Flags = 2 }; // Walkable
+    public static GridTile CreateStorage(float health = 1f) => new GridTile { TileTypeId = 12, Health = health, Flags = 1 }; // IsSolid
+    public static GridTile CreateAirlock(float health = 1f) => new GridTile { TileTypeId = 15, Health = health, Flags = 1 }; // IsSolid
 
     // --- Natural Tile Factories ---
-    public static GridTile CreateRock(float health = 3f) => new GridTile { TileTypeId = 10, Health = health, Flags = (byte)(1 | 64) };
-    public static GridTile CreateOre(float health = 5f) => new GridTile { TileTypeId = 11, Health = health, Flags = (byte)(1 | 64) };
+    public static GridTile CreateRock(float health = 3f) => new GridTile { TileTypeId = 10, Health = health, Flags = (byte)(1 | 64) }; // IsSolid | IsNatural
+    public static GridTile CreateOre(float health = 5f) => new GridTile { TileTypeId = 11, Health = health, Flags = (byte)(1 | 64) }; // IsSolid | IsNatural
 
     // --- Biological Hazard Factories ---
-    public static GridTile CreateBiomass(float health = 2f) => new GridTile { TileTypeId = 20, Health = health, Flags = (byte)(1 | 128) };
+    public static GridTile CreateBiomass(float health = 2f) => new GridTile { TileTypeId = 20, Health = health, Flags = (byte)(1 | 128) }; // IsSolid | IsBiological
 }

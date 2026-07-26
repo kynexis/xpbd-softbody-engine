@@ -14,12 +14,14 @@ public partial class MiningLaser : Node2D
     private Vector2 _beamEndPos;
     private PlayerController _player = null!;
     private ShipGridManager _shipManager = null!;
+    private RigidBody2D _rigidBody = null!;
 
     public override void _Ready()
     {
         ZIndex = 20;
         _player = GetParent<PlayerController>();
-        _shipManager = _player.GetParent().GetParent<ShipGridManager>();
+        _rigidBody = _player.GetParent<RigidBody2D>();
+        _shipManager = _rigidBody.GetParent<ShipGridManager>();
     }
 
     public override void _PhysicsProcess(double delta)
@@ -56,22 +58,22 @@ public partial class MiningLaser : Node2D
         {
             Vector2 sampleWorldPos = _beamStartPos + dir * (i * stepSize);
 
-            // 1. Check if laser strikes ANY ship structure tile (Hull, Airlock, Thrusters, Storage, etc.)
-            if (_shipManager != null)
+            // 1. Convert sample point relative to moving RigidBody2D (accounts for position & rotation!)
+            if (_rigidBody != null && _shipManager != null)
             {
-                Vector2 shipLocal = _shipManager.ToLocal(sampleWorldPos);
+                Vector2 shipLocal = _rigidBody.ToLocal(sampleWorldPos);
                 int sgx = Mathf.FloorToInt(shipLocal.X / _shipManager.TileSize);
                 int sgy = Mathf.FloorToInt(shipLocal.Y / _shipManager.TileSize);
 
                 if (_shipManager.Grid.IsInBounds(sgx, sgy))
                 {
                     var shipTile = _shipManager.Grid.GetTile(sgx, sgy);
-                    
+
                     // Stop laser on any non-empty ship structure tile except open corridor (2)
                     if (!shipTile.IsEmpty && shipTile.TileTypeId != 2)
                     {
                         _beamEndPos = sampleWorldPos;
-                        hitFound = true; // Stop laser beam, 0 damage to ship!
+                        hitFound = true;
                         break;
                     }
                 }
