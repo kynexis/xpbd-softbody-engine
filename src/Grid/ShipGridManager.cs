@@ -1,0 +1,466 @@
+using System.Collections.Generic;
+using Godot;
+using SpaceSurvival.Core;
+using SpaceSurvival.Editor;
+using SpaceSurvival.Physics;
+using SpaceSurvival.Player;
+using SpaceSurvival.Ship;
+
+namespace SpaceSurvival.Grid;
+
+[GlobalClass]
+public partial class ShipGridManager : Node2D
+{
+    [Export] public int GridWidth { get; set; } = 32;
+    [Export] public int GridHeight { get; set; } = 32;
+    [Export] public float TileSize { get; set; } = 16f;
+
+    public ShipGridData Grid { get; private set; } = null!;
+    public ShipSDFData SDF { get; private set; } = null!;
+
+    private RigidBody2D _rigidBody = null!;
+    private TileMapLayer _tileMap = null!;
+    private Camera2D _flightCamera = null!;
+    private PlayerController _player = null!;
+
+    private readonly Dictionary<ushort, Vector2I> _tileAtlasMap = new();
+    private readonly List<Creature> _creatures = new();
+    private SpatialGrid _spatialGrid = new SpatialGrid(32);
+
+    private bool _showSDFDebug = false;
+    private PhysicsCell? _draggedCell = null;
+    
+    private ShipBlueprintEditor _editor = null!;
+    private bool _isBuildMode = false;
+
+    public override void _Ready()
+    {
+        ProcessMode = ProcessModeEnum.Always;
+
+        Grid = new ShipGridData(GridWidth, GridHeight);
+        SDF = new ShipSDFData(GridWidth, GridHeight);
+
+        CreateRigidBody();
+        CreateTileMapLayer();
+        SetupPlaceholderAtlas();
+        BuildInitialLayout();
+
+        SDF.RecalculateFull(Grid);
+        
+        SetupPlayer();
+        SetupEditor();
+        SetupShipController();
+    }
+
+    private void SetupPlayer()
+    {
+        _player = new PlayerController { Name = "PlayerController" };
+        _rigidBody.AddChild(_player);
+    }
+
+    private void SetupShipController()
+    {
+        var controller = new ShipController { Name = "ShipController" };
+        AddChild(controller);
+    }
+    
+    private void SetupEditor()
+    {
+        _editor = new ShipBlueprintEditor
+        {
+            GridWidth = GridWidth,
+            GridHeight = GridHeight,
+            TileSize = TileSize,
+            Visible = false,
+            ProcessMode = ProcessModeEnum.Disabled,
+            TargetCamera = _flightCamera
+        };
+    
+        _rigidBody.AddChild(_editor);
+    }
+
+    private void CreateRigidBody()
+    {
+        _rigidBody = new RigidBody2D
+        {
+            Name = "ShipRigidBody",
+            GravityScale = 0f,
+            LinearDamp = 0.2f,
+            AngularDamp = 1.0f,
+            Mass = 10f,
+            Inertia = 2000f
+        };
+        AddChild(_rigidBody);
+
+        _flightCamera = new Camera2D
+        {
+            Name = "FlightCamera",
+            Enabled = true,
+            Position = new Vector2(GridWidth * TileSize * 0.5f, GridHeight * TileSize * 0.5f),
+            Zoom = new Vector2(1.2f, 1.2f)
+        };
+        _rigidBody.AddChild(_flightCamera);
+    }
+
+    private void CreateTileMapLayer()
+    {
+        _tileMap = new TileMapLayer { Name = "ShipTileMap" };
+
+        var texture = CreatePlaceholderTexture();
+        var tileSet = new TileSet { TileSize = new Vector2I((int)TileSize, (int)TileSize) };
+
+        var source = new TileSetAtlasSource
+        {
+            Texture = texture,
+            TextureRegionSize = new Vector2I((int)TileSize, (int)TileSize)
+        };
+
+        for (int i = 0; i < 10; i++)
+            source.CreateTile(new Vector2I(i, 0));
+
+        tileSet.AddSource(source, 0);
+        _tileMap.TileSet = tileSet;
+        _rigidBody.AddChild(_tileMap);
+    }
+
+    private ImageTexture CreatePlaceholderTexture()
+    {
+        int tileSize = (int)TileSize;
+        int cols = 10;
+
+        var image = Image.CreateEmpty(cols * tileSize, tileSize, false, Image.Format.Rgba8);
+
+        var colors = new Color[]
+        {
+            new Color(0.1f, 0.1f, 0.15f, 0f),  // 0: transparent
+            new Color(0.4f, 0.45f, 0.55f),      // 1: hull
+            new Color(0.3f, 0.35f, 0.4f),       // 2: corridor
+            new Color(0.6f, 0.5f, 0.2f),        // 3: generator
+            new Color(0.2f, 0.5f, 0.3f),        // 4: vent
+            new Color(0.9f, 0.3f, 0.1f),        // 5: Main Thruster (Orange)
+            new Color(0.8f, 0.2f, 0.5f),        // 6: Reverse Thruster (Pink)
+            new Color(0.2f, 0.6f, 0.9f),        // 7: Strafe Thruster (Blue)
+            new Color(0.9f, 0.8f, 0.2f),        // 8: RCS Thruster (Yellow)
+            new Color(0.1f, 0.8f, 0.8f),        // 9: Pilot Seat / Cockpit (Cyan)
+        };
+
+        for (int i = 0; i < cols; i++)
+        {
+            for (int y = 0; y < tileSize; y++)
+                for (int x = 0; x < tileSize; x++)
+                    image.SetPixel(i * tileSize + x, y, colors[i]);
+        }
+
+        return ImageTexture.CreateFromImage(image);
+    }
+
+    private void SetupPlaceholderAtlas()
+    {
+        for (ushort i = 0; i < 10; i++)
+            _tileAtlasMap[i] = new Vector2I(i, 0);
+    }
+
+    private void BuildInitialLayout()
+    {
+        int halfW = GridWidth / 2;
+        int halfH = GridHeight / 2;
+        int hullThickness = 2;
+
+        for (int y = 0; y < GridHeight; y++)
+        {
+            for (int x = 0; x < GridWidth; x++)
+            {
+                bool isHullZone = x < hullThickness || x >= GridWidth - hullThickness
+                    || y < hullThickness || y >= GridHeight - hullThickness;
+
+                if (isHullZone)
+                    Grid.SetTile(x, y, ShipTile.CreateHull());
+                else
+                    Grid.SetTile(x, y, ShipTile.CreateCorridor());
+            }
+        }
+
+        // Generators & Pilot Chair
+        Grid.SetTile(halfW, halfH, ShipTile.CreatePilotSeat()); // Pilot Seat in ship center!
+        Grid.SetTile(halfW - 1, halfH, ShipTile.CreateGenerator());
+        Grid.SetTile(halfW + 1, halfH, ShipTile.CreateGenerator());
+
+        // Rear Main Thrusters
+        Grid.SetTile(halfW - 2, GridHeight - 1, ShipTile.CreateThrusterMain());
+        Grid.SetTile(halfW - 1, GridHeight - 1, ShipTile.CreateThrusterMain());
+        Grid.SetTile(halfW, GridHeight - 1, ShipTile.CreateThrusterMain());
+        Grid.SetTile(halfW + 1, GridHeight - 1, ShipTile.CreateThrusterMain());
+        Grid.SetTile(halfW + 2, GridHeight - 1, ShipTile.CreateThrusterMain());
+
+        // Front Reverse Thrusters
+        Grid.SetTile(halfW - 1, 0, ShipTile.CreateThrusterReverse());
+        Grid.SetTile(halfW, 0, ShipTile.CreateThrusterReverse());
+        Grid.SetTile(halfW + 1, 0, ShipTile.CreateThrusterReverse());
+
+        // Side Strafe Thrusters
+        Grid.SetTile(0, halfH, ShipTile.CreateThrusterStrafe());
+        Grid.SetTile(0, halfH + 1, ShipTile.CreateThrusterStrafe());
+        Grid.SetTile(GridWidth - 1, halfH, ShipTile.CreateThrusterStrafe());
+        Grid.SetTile(GridWidth - 1, halfH + 1, ShipTile.CreateThrusterStrafe());
+
+        // Corner RCS Turning Thrusters
+        Grid.SetTile(0, 0, ShipTile.CreateRCS());
+        Grid.SetTile(GridWidth - 1, 0, ShipTile.CreateRCS());
+        Grid.SetTile(0, GridHeight - 1, ShipTile.CreateRCS());
+        Grid.SetTile(GridWidth - 1, GridHeight - 1, ShipTile.CreateRCS());
+
+        SyncVisuals();
+    }
+
+    public void SyncVisuals()
+    {
+        var dirtyCells = Grid.FlushDirtyCells();
+
+        foreach (var cell in dirtyCells)
+        {
+            var tile = Grid.GetTile(cell.X, cell.Y);
+
+            if (tile.IsEmpty)
+            {
+                _tileMap.SetCell(cell, -1);
+                continue;
+            }
+
+            Vector2I atlasPos = _tileAtlasMap.TryGetValue(tile.TileTypeId, out var mapped)
+                ? mapped
+                : new Vector2I(1, 0);
+
+            _tileMap.SetCell(cell, 0, atlasPos);
+        }
+    }
+
+    public void SpawnCreature(Vector2 localPosition)
+    {
+        var creature = new Creature
+        {
+            CollisionGrid = _spatialGrid,
+            Team = Team.Enemy
+        };
+
+        _rigidBody.AddChild(creature);
+        _creatures.Add(creature);
+
+        var blueprint = CreatureBuilder.CreateDefaultBlueprint();
+        CreatureBuilder.BuildCreatureFromData(creature, blueprint);
+
+        Vector2 com = creature.GetCenterOfMass();
+        Vector2 offset = localPosition - com;
+        foreach (var cell in creature.Cells)
+        {
+            cell.Position += offset;
+            cell.OldPosition += offset;
+        }
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        if (_isBuildMode) return;
+
+        if (_creatures.Count > 0)
+        {
+            _spatialGrid.Clear();
+            foreach (var creature in _creatures)
+            {
+                foreach (var cell in creature.Cells)
+                    _spatialGrid.RegisterCell(cell);
+            }
+
+            int substeps = 4;
+            float subDelta = (float)delta / substeps;
+
+            for (int s = 0; s < substeps; s++)
+            {
+                foreach (var creature in _creatures)
+                {
+                    if (creature.Cells.Count == 0) continue;
+
+                    Vector2 centerOfMass = creature.GetCenterOfMass();
+
+                    creature.forceManager.ApplyRadialSpringForces(creature);
+                    creature.forceManager.ApplyAngularSpringForces(creature);
+                    creature.forceManager.ApplyCollisionForces(creature);
+                    creature.forceManager.ApplyEnvironmentalForces(creature, SDF, TileSize);
+                    creature.forceManager.ApplyGlobalAngularDrag(creature, centerOfMass);
+
+                    if (_draggedCell != null)
+                    {
+                        Vector2 localMouse = _tileMap.ToLocal(GetGlobalMousePosition());
+                        Vector2 dragForce = (localMouse - _draggedCell.Position) * 50f;
+                        _draggedCell.ApplyForce(dragForce);
+                    }
+
+                    creature.UpdatePhysics(subDelta);
+                    creature.systemsManager.UpdateSubstepSystems(creature, false, subDelta);
+                }
+            }
+
+            foreach (var creature in _creatures)
+            {
+                creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
+                creature.UpdateCellOrientations();
+                creature.QueueRedraw();
+            }
+        }
+
+        QueueRedraw();
+    }
+    
+    private void ToggleBuildMode()
+    {
+        _isBuildMode = !_isBuildMode;
+
+        if (_isBuildMode)
+        {
+            Engine.TimeScale = 0f;
+            _editor.LoadFromShipManager(this);
+            _editor.Visible = true;
+            _editor.ProcessMode = ProcessModeEnum.Always;
+            _tileMap.Visible = false;
+        }
+        else
+        {
+            _editor.ApplyToShipManager(this);
+            _editor.Visible = false;
+            _editor.ProcessMode = ProcessModeEnum.Disabled;
+            _tileMap.Visible = true;
+
+            _flightCamera.Position = new Vector2(GridWidth * TileSize * 0.5f, GridHeight * TileSize * 0.5f);
+            Engine.TimeScale = 1f;
+        }
+    }
+
+    public override void _Input(InputEvent @event)
+    {
+        if (@event is InputEventKey keyEvent && keyEvent.Pressed && !keyEvent.IsEcho())
+        {
+            if (keyEvent.Keycode == Key.B)
+            {
+                ToggleBuildMode();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+        }
+
+        if (@event is InputEventMouseButton wheelEvent && wheelEvent.Pressed)
+        {
+            if (wheelEvent.ButtonIndex == MouseButton.WheelUp)
+            {
+                _flightCamera.Zoom *= 1.1f;
+            }
+            else if (wheelEvent.ButtonIndex == MouseButton.WheelDown)
+            {
+                _flightCamera.Zoom *= 0.9f;
+            }
+
+            _flightCamera.Zoom = _flightCamera.Zoom.Clamp(new Vector2(0.3f, 0.3f), new Vector2(5.0f, 5.0f));
+        }
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (_isBuildMode) return;
+
+        if (@event is InputEventKey keyEvent && keyEvent.Pressed)
+        {
+            if (keyEvent.Keycode == Key.F1)
+            {
+                _showSDFDebug = !_showSDFDebug;
+                QueueRedraw();
+                return;
+            }
+            if (keyEvent.Keycode == Key.C)
+            {
+                Vector2 localMouse = _tileMap.ToLocal(GetGlobalMousePosition());
+                SpawnCreature(localMouse);
+                return;
+            }
+        }
+
+        if (@event is InputEventMouseButton mouseBtn)
+        {
+            Vector2 localMouse = _tileMap.ToLocal(GetGlobalMousePosition());
+
+            if (mouseBtn.Pressed && mouseBtn.ButtonIndex == MouseButton.Left)
+            {
+                foreach (var creature in _creatures)
+                {
+                    foreach (var cell in creature.Cells)
+                    {
+                        if (cell.Position.DistanceTo(localMouse) < cell.Radius * 2f)
+                        {
+                            _draggedCell = cell;
+                            return;
+                        }
+                    }
+                }
+            }
+            else if (!mouseBtn.Pressed)
+            {
+                _draggedCell = null;
+            }
+        }
+    }
+
+    public override void _Process(double delta)
+    {
+        if (!_isBuildMode)
+        {
+            SyncVisuals();
+        }
+    }
+
+    public override void _Draw()
+    {
+        if (_isBuildMode) return;
+
+        Color starColor = new Color(1f, 1f, 1f, 0.25f);
+        int starGridSize = 250;
+        Vector2 shipWorldPos = _rigidBody.GlobalPosition;
+
+        int startX = Mathf.FloorToInt((shipWorldPos.X - 2000) / starGridSize) * starGridSize;
+        int endX = Mathf.FloorToInt((shipWorldPos.X + 2000) / starGridSize) * starGridSize;
+        int startY = Mathf.FloorToInt((shipWorldPos.Y - 2000) / starGridSize) * starGridSize;
+        int endY = Mathf.FloorToInt((shipWorldPos.Y + 2000) / starGridSize) * starGridSize;
+
+        for (int x = startX; x <= endX; x += starGridSize)
+        {
+            for (int y = startY; y <= endY; y += starGridSize)
+            {
+                Vector2 localStarPos = _rigidBody.ToLocal(new Vector2(x, y));
+                DrawCircle(localStarPos, 2f, starColor);
+            }
+        }
+
+        if (_showSDFDebug)
+        {
+            Vector2 halfTile = new Vector2(TileSize * 0.5f, TileSize * 0.5f);
+
+            for (int y = 0; y < GridHeight; y++)
+            {
+                for (int x = 0; x < GridWidth; x++)
+                {
+                    Vector2 cellCenter = new Vector2(x * TileSize, y * TileSize) + halfTile;
+                    float dist = SDF.GetDistance(x, y);
+
+                    if (dist > 0f)
+                    {
+                        Vector2 grad = SDF.GetGradient(x, y);
+                        if (grad.LengthSquared() > 0f)
+                        {
+                            Vector2 arrowEnd = cellCenter + grad * (TileSize * 0.4f);
+                            DrawLine(cellCenter, arrowEnd, Colors.Lime, 1.5f);
+                        }
+
+                        Color dotColor = Colors.Cyan.Lerp(Colors.DarkBlue, System.Math.Min(dist / 8f, 1f));
+                        DrawCircle(cellCenter, System.Math.Max(1.5f, 4f - dist * 0.4f), dotColor);
+                    }
+                }
+            }
+        }
+    }
+}
