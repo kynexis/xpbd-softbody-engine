@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://bgwv0bij64uhr"]
 
-[ext_resource type="Script" uid="uid://1si227j7rlks" path="res://src/Grid/ShipGridManager.cs" id="1_glv2v"]
+[ext_resource type="Script" uid="uid://duppckis0yljn" path="res://src/World/SpaceWorld.cs" id="1_glv2v"]
 
 [node name="Node2D" type="Node2D" unique_id=1600071514]
 script = ExtResource("1_glv2v")
