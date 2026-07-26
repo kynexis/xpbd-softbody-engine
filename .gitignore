@@ -1,0 +1,20 @@
+# User specific ignores
+Docs
+
+# Godot 4+ specific ignores
+.godot/
+.import/
+export_presets.cfg
+/android/
+
+# Mono/C# specific ignores
+.mono/
+data_*/
+mono_crash.*
+
+# Rider Ignores
+.idea
+
+# System / OS ignores
+.DS_Store
+Thumbs.db
