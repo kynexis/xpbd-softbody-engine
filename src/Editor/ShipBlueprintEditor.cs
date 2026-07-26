@@ -17,6 +17,12 @@ public partial class ShipBlueprintEditor : Node2D
     private TileMapLayer _tileMap = null!;
     private EditorOverlay _overlay = null!;
 
+    // UI Controls
+    private CanvasLayer _uiCanvasLayer = null!;
+    private HBoxContainer _paletteContainer = null!;
+    private Button _symmetryButton = null!;
+    private Label _selectedTileLabel = null!;
+
     private ushort _selectedTileTypeId = 1;
     private bool _isSymmetryActive = true;
     private float _symmetryAxisX = 16f;
@@ -27,6 +33,7 @@ public partial class ShipBlueprintEditor : Node2D
 
         CreateTileMapLayer();
         CreateOverlay();
+        BuildCosmoteerUI();
     }
 
     private void CreateTileMapLayer()
@@ -41,7 +48,7 @@ public partial class ShipBlueprintEditor : Node2D
             TextureRegionSize = new Vector2I((int)TileSize, (int)TileSize)
         };
 
-        for (int i = 0; i < 10; i++)
+        for (int i = 0; i < 16; i++)
             source.CreateTile(new Vector2I(i, 0));
 
         tileSet.AddSource(source, 0);
@@ -52,7 +59,7 @@ public partial class ShipBlueprintEditor : Node2D
     private ImageTexture CreatePlaceholderTexture()
     {
         int tileSize = (int)TileSize;
-        int cols = 10;
+        int cols = 16;
         var image = Image.CreateEmpty(cols * tileSize, tileSize, false, Image.Format.Rgba8);
 
         var colors = new Color[]
@@ -62,11 +69,17 @@ public partial class ShipBlueprintEditor : Node2D
             new Color(0.3f, 0.35f, 0.4f),       // 2: corridor
             new Color(0.6f, 0.5f, 0.2f),        // 3: generator
             new Color(0.2f, 0.5f, 0.3f),        // 4: vent
-            new Color(0.9f, 0.3f, 0.1f),        // 5: Main Thruster (Orange)
-            new Color(0.8f, 0.2f, 0.5f),        // 6: Reverse Thruster (Pink)
-            new Color(0.2f, 0.6f, 0.9f),        // 7: Strafe Thruster (Blue)
-            new Color(0.9f, 0.8f, 0.2f),        // 8: RCS Thruster (Yellow)
-            new Color(0.1f, 0.8f, 0.8f),        // 9: Pilot Seat / Cockpit (Cyan)
+            new Color(0.9f, 0.3f, 0.1f),        // 5: Main Thruster
+            new Color(0.8f, 0.2f, 0.5f),        // 6: Reverse Thruster
+            new Color(0.2f, 0.6f, 0.9f),        // 7: Strafe Thruster
+            new Color(0.9f, 0.8f, 0.2f),        // 8: RCS Thruster
+            new Color(0.1f, 0.8f, 0.8f),        // 9: Pilot Seat
+            new Color(0.45f, 0.38f, 0.3f),      // 10: Rock
+            new Color(0.95f, 0.75f, 0.1f),      // 11: Ore
+            new Color(0.1f, 0.7f, 0.3f),        // 12: Storage
+            new Color(0.2f, 0.2f, 0.2f),        // 13: Battery
+            new Color(0.2f, 0.2f, 0.2f),        // 14: Life Support
+            new Color(0.9f, 0.1f, 0.8f),        // 15: Airlock
         };
 
         for (int i = 0; i < cols; i++)
@@ -90,6 +103,125 @@ public partial class ShipBlueprintEditor : Node2D
             SymmetryAxisX = _symmetryAxisX
         };
         AddChild(_overlay);
+    }
+
+    private void BuildCosmoteerUI()
+    {
+        _uiCanvasLayer = new CanvasLayer { Name = "EditorUICanvas" };
+
+        var mainPanel = new PanelContainer();
+        mainPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomWide);
+        mainPanel.CustomMinimumSize = new Vector2(0, 110);
+
+        var vbox = new VBoxContainer();
+        mainPanel.AddChild(vbox);
+
+        // --- Row 1: Category Selection Tabs ---
+        var categoryRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        vbox.AddChild(categoryRow);
+
+        var btnStruct = new Button { Text = "[ Structure ]" };
+        var btnFlight = new Button { Text = "[ Flight & Power ]" };
+        var btnInterior = new Button { Text = "[ Interior & Utility ]" };
+
+        categoryRow.AddChild(btnStruct);
+        categoryRow.AddChild(btnFlight);
+        categoryRow.AddChild(btnInterior);
+
+        // --- Row 2: Selected Tool Label & Action Controls ---
+        var toolRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        vbox.AddChild(toolRow);
+
+        _selectedTileLabel = new Label { Text = " Selected: Hull Armor (1) " };
+        _symmetryButton = new Button { Text = "Symmetry: ON (S)" };
+        var applyButton = new Button { Text = " MAKE IT SO / APPLY (B) " };
+
+        _symmetryButton.Pressed += () => ToggleSymmetry();
+        applyButton.Pressed += () => CloseEditorAndApply();
+
+        toolRow.AddChild(_selectedTileLabel);
+        toolRow.AddChild(_symmetryButton);
+        toolRow.AddChild(applyButton);
+
+        // --- Row 3: Tile Palette Buttons ---
+        _paletteContainer = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        vbox.AddChild(_paletteContainer);
+
+        // Wire category tab events
+        btnStruct.Pressed += () => ShowCategoryStructure();
+        btnFlight.Pressed += () => ShowCategoryFlight();
+        btnInterior.Pressed += () => ShowCategoryInterior();
+
+        _uiCanvasLayer.AddChild(mainPanel);
+        AddChild(_uiCanvasLayer);
+
+        // Default category view
+        ShowCategoryStructure();
+    }
+
+    private void ShowCategoryStructure()
+    {
+        ClearPaletteButtons();
+        AddTileButton("Hull Armor", 1);
+        AddTileButton("Corridor", 2);
+        AddTileButton("Airlock Door", 15);
+        AddTileButton("Eraser (R-Click)", 0);
+    }
+
+    private void ShowCategoryFlight()
+    {
+        ClearPaletteButtons();
+        AddTileButton("Main Thruster", 5);
+        AddTileButton("Reverse Thruster", 6);
+        AddTileButton("Strafe Thruster", 7);
+        AddTileButton("RCS Steering", 8);
+        AddTileButton("Generator", 3);
+    }
+
+    private void ShowCategoryInterior()
+    {
+        ClearPaletteButtons();
+        AddTileButton("Pilot Seat", 9);
+        AddTileButton("Storage Container", 12);
+        AddTileButton("Vent", 4);
+    }
+
+    private void ClearPaletteButtons()
+    {
+        foreach (Node child in _paletteContainer.GetChildren())
+        {
+            child.QueueFree();
+        }
+    }
+
+    private void AddTileButton(string name, ushort tileTypeId)
+    {
+        var btn = new Button { Text = name };
+        btn.Pressed += () => SelectTileType(name, tileTypeId);
+        _paletteContainer.AddChild(btn);
+    }
+
+    private void SelectTileType(string name, ushort tileTypeId)
+    {
+        _selectedTileTypeId = tileTypeId;
+        _selectedTileLabel.Text = $" Selected: {name} ({tileTypeId}) ";
+    }
+
+    private void ToggleSymmetry()
+    {
+        _isSymmetryActive = !_isSymmetryActive;
+        _overlay.ShowSymmetry = _isSymmetryActive;
+        _symmetryButton.Text = _isSymmetryActive ? "Symmetry: ON (S)" : "Symmetry: OFF (S)";
+        _overlay.QueueRedraw();
+    }
+
+    private void CloseEditorAndApply()
+    {
+        if (GetParent() is ShipGridManager shipManager)
+        {
+            // Trigger build mode toggle via manager input or callback
+            shipManager._Input(new InputEventKey { Keycode = Key.B, Pressed = true });
+        }
     }
 
     public void LoadFromShipManager(ShipGridManager shipManager)
@@ -119,13 +251,20 @@ public partial class ShipBlueprintEditor : Node2D
         _overlay.MouseGridPos = new Vector2I(gx, gy);
         _overlay.QueueRedraw();
 
-        if (Input.IsMouseButtonPressed(MouseButton.Left))
+        // Only place tiles if mouse is NOT hovering over the UI bottom bar!
+        Vector2 globalMouse = GetViewport().GetMousePosition();
+        float viewportHeight = GetViewportRect().Size.Y;
+
+        if (globalMouse.Y < viewportHeight - 120f)
         {
-            PlaceTileAt(gx, gy, _selectedTileTypeId);
-        }
-        else if (Input.IsMouseButtonPressed(MouseButton.Right))
-        {
-            PlaceTileAt(gx, gy, 0);
+            if (Input.IsMouseButtonPressed(MouseButton.Left))
+            {
+                PlaceTileAt(gx, gy, _selectedTileTypeId);
+            }
+            else if (Input.IsMouseButtonPressed(MouseButton.Right))
+            {
+                PlaceTileAt(gx, gy, 0);
+            }
         }
     }
 
@@ -144,6 +283,8 @@ public partial class ShipBlueprintEditor : Node2D
             7 => GridTile.CreateThrusterStrafe(),
             8 => GridTile.CreateRCS(),
             9 => GridTile.CreatePilotSeat(),
+            12 => GridTile.CreateStorage(),
+            15 => GridTile.CreateAirlock(),
             _ => GridTile.Empty
         };
 
@@ -172,22 +313,11 @@ public partial class ShipBlueprintEditor : Node2D
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event is InputEventKey keyEvent && keyEvent.Pressed)
+        if (@event is InputEventKey keyEvent && keyEvent.Pressed && !keyEvent.IsEcho())
         {
-            if (keyEvent.Keycode == Key.Key1) _selectedTileTypeId = 1;
-            if (keyEvent.Keycode == Key.Key2) _selectedTileTypeId = 2;
-            if (keyEvent.Keycode == Key.Key3) _selectedTileTypeId = 3;
-            if (keyEvent.Keycode == Key.Key4) _selectedTileTypeId = 4;
-            if (keyEvent.Keycode == Key.Key5) _selectedTileTypeId = 5;
-            if (keyEvent.Keycode == Key.Key6) _selectedTileTypeId = 6;
-            if (keyEvent.Keycode == Key.Key7) _selectedTileTypeId = 7;
-            if (keyEvent.Keycode == Key.Key8) _selectedTileTypeId = 8;
-            if (keyEvent.Keycode == Key.Key9) _selectedTileTypeId = 9; // Pilot Seat
             if (keyEvent.Keycode == Key.S)
             {
-                _isSymmetryActive = !_isSymmetryActive;
-                _overlay.ShowSymmetry = _isSymmetryActive;
-                _overlay.QueueRedraw();
+                ToggleSymmetry();
             }
         }
 
