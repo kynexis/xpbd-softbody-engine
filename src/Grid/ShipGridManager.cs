@@ -323,7 +323,7 @@ public partial class ShipGridManager : Node2D
         QueueRedraw();
     }
     
-    private void ToggleBuildMode()
+    public void ToggleBuildMode()
     {
         _isBuildMode = !_isBuildMode;
 
@@ -331,15 +331,13 @@ public partial class ShipGridManager : Node2D
         {
             Engine.TimeScale = 0f;
             _editor.LoadFromShipManager(this);
-            _editor.Visible = true;
-            _editor.ProcessMode = ProcessModeEnum.Always;
+            _editor.SetEditorVisible(true);
             _tileMap.Visible = false;
         }
         else
         {
             _editor.ApplyToShipManager(this);
-            _editor.Visible = false;
-            _editor.ProcessMode = ProcessModeEnum.Disabled;
+            _editor.SetEditorVisible(false);
             _tileMap.Visible = true;
 
             _flightCamera.Position = new Vector2(GridWidth * TileSize * 0.5f, GridHeight * TileSize * 0.5f);

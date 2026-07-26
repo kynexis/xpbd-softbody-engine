@@ -33,7 +33,26 @@ public partial class ShipBlueprintEditor : Node2D
 
         CreateTileMapLayer();
         CreateOverlay();
-        BuildCosmoteerUI();
+        BuildEditorUI();
+
+        // Default to hidden
+        SetEditorVisible(false);
+    }
+
+    public void SetEditorVisible(bool visible)
+    {
+        Visible = visible;
+        ProcessMode = visible ? ProcessModeEnum.Always : ProcessModeEnum.Disabled;
+
+        if (_uiCanvasLayer != null)
+        {
+            _uiCanvasLayer.Visible = visible;
+        }
+    }
+
+    private ShipGridManager? GetShipGridManager()
+    {
+        return GetParent()?.GetParent() as ShipGridManager ?? GetParent() as ShipGridManager;
     }
 
     private void CreateTileMapLayer()
@@ -105,13 +124,26 @@ public partial class ShipBlueprintEditor : Node2D
         AddChild(_overlay);
     }
 
-    private void BuildCosmoteerUI()
+    private void BuildEditorUI()
     {
-        _uiCanvasLayer = new CanvasLayer { Name = "EditorUICanvas" };
+        _uiCanvasLayer = new CanvasLayer 
+        { 
+            Name = "EditorUICanvas",
+            Layer = 100
+        };
+        AddChild(_uiCanvasLayer);
 
         var mainPanel = new PanelContainer();
-        mainPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomWide);
-        mainPanel.CustomMinimumSize = new Vector2(0, 110);
+        _uiCanvasLayer.AddChild(mainPanel);
+
+        mainPanel.AnchorLeft = 0f;
+        mainPanel.AnchorRight = 1f;
+        mainPanel.AnchorTop = 1f;
+        mainPanel.AnchorBottom = 1f;
+        mainPanel.OffsetTop = -135f;
+        mainPanel.OffsetBottom = 0f;
+        mainPanel.OffsetLeft = 0f;
+        mainPanel.OffsetRight = 0f;
 
         var vbox = new VBoxContainer();
         mainPanel.AddChild(vbox);
@@ -120,9 +152,9 @@ public partial class ShipBlueprintEditor : Node2D
         var categoryRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         vbox.AddChild(categoryRow);
 
-        var btnStruct = new Button { Text = "[ Structure ]" };
-        var btnFlight = new Button { Text = "[ Flight & Power ]" };
-        var btnInterior = new Button { Text = "[ Interior & Utility ]" };
+        var btnStruct = new Button { Text = "  [ Structure ]  " };
+        var btnFlight = new Button { Text = "  [ Flight & Power ]  " };
+        var btnInterior = new Button { Text = "  [ Interior & Utility ]  " };
 
         categoryRow.AddChild(btnStruct);
         categoryRow.AddChild(btnFlight);
@@ -133,8 +165,8 @@ public partial class ShipBlueprintEditor : Node2D
         vbox.AddChild(toolRow);
 
         _selectedTileLabel = new Label { Text = " Selected: Hull Armor (1) " };
-        _symmetryButton = new Button { Text = "Symmetry: ON (S)" };
-        var applyButton = new Button { Text = " MAKE IT SO / APPLY (B) " };
+        _symmetryButton = new Button { Text = " Symmetry: ON (S) " };
+        var applyButton = new Button { Text = " APPLY (B) " };
 
         _symmetryButton.Pressed += () => ToggleSymmetry();
         applyButton.Pressed += () => CloseEditorAndApply();
@@ -147,15 +179,10 @@ public partial class ShipBlueprintEditor : Node2D
         _paletteContainer = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         vbox.AddChild(_paletteContainer);
 
-        // Wire category tab events
         btnStruct.Pressed += () => ShowCategoryStructure();
         btnFlight.Pressed += () => ShowCategoryFlight();
         btnInterior.Pressed += () => ShowCategoryInterior();
 
-        _uiCanvasLayer.AddChild(mainPanel);
-        AddChild(_uiCanvasLayer);
-
-        // Default category view
         ShowCategoryStructure();
     }
 
@@ -211,16 +238,16 @@ public partial class ShipBlueprintEditor : Node2D
     {
         _isSymmetryActive = !_isSymmetryActive;
         _overlay.ShowSymmetry = _isSymmetryActive;
-        _symmetryButton.Text = _isSymmetryActive ? "Symmetry: ON (S)" : "Symmetry: OFF (S)";
+        _symmetryButton.Text = _isSymmetryActive ? " Symmetry: ON (S) " : " Symmetry: OFF (S) ";
         _overlay.QueueRedraw();
     }
 
     private void CloseEditorAndApply()
     {
-        if (GetParent() is ShipGridManager shipManager)
+        var shipManager = GetShipGridManager();
+        if (shipManager != null)
         {
-            // Trigger build mode toggle via manager input or callback
-            shipManager._Input(new InputEventKey { Keycode = Key.B, Pressed = true });
+            shipManager.ToggleBuildMode();
         }
     }
 
@@ -244,6 +271,8 @@ public partial class ShipBlueprintEditor : Node2D
 
     public override void _Process(double delta)
     {
+        if (!Visible) return;
+
         Vector2 mousePos = GetLocalMousePosition();
         int gx = Mathf.FloorToInt(mousePos.X / TileSize);
         int gy = Mathf.FloorToInt(mousePos.Y / TileSize);
@@ -251,11 +280,10 @@ public partial class ShipBlueprintEditor : Node2D
         _overlay.MouseGridPos = new Vector2I(gx, gy);
         _overlay.QueueRedraw();
 
-        // Only place tiles if mouse is NOT hovering over the UI bottom bar!
         Vector2 globalMouse = GetViewport().GetMousePosition();
         float viewportHeight = GetViewportRect().Size.Y;
 
-        if (globalMouse.Y < viewportHeight - 120f)
+        if (globalMouse.Y < viewportHeight - 135f)
         {
             if (Input.IsMouseButtonPressed(MouseButton.Left))
             {
