@@ -9,6 +9,13 @@ public partial class PlayerController : Node2D
     [Export] public float MoveSpeed { get; set; } = 120f;
     [Export] public float Radius { get; set; } = 6f;
 
+    // Survival Stats
+    public float MaxHealth { get; set; } = 100f;
+    public float Health { get; set; } = 100f;
+    public float MaxOxygen { get; set; } = 100f;
+    public float Oxygen { get; set; } = 100f;
+
+    public bool IsInVacuum { get; private set; } = false;
     public bool IsPiloting { get; private set; } = false;
     public Inventory Inventory { get; } = new Inventory(12);
 
@@ -32,6 +39,12 @@ public partial class PlayerController : Node2D
     {
         if (_shipManager == null || Engine.TimeScale == 0f) return;
 
+        float floatDelta = (float)delta;
+
+        // 1. Environmental Oxygen & Health Check
+        UpdateEnvironmentAndStats(floatDelta);
+
+        // 2. Lock to seat if piloting
         if (IsPiloting)
         {
             if (_currentPilotSeatCoords.HasValue)
@@ -45,6 +58,7 @@ public partial class PlayerController : Node2D
             return;
         }
 
+        // 3. Movement
         Vector2 inputDir = Vector2.Zero;
         if (Input.IsKeyPressed(Key.W)) inputDir.Y -= 1f;
         if (Input.IsKeyPressed(Key.S)) inputDir.Y += 1f;
@@ -54,11 +68,42 @@ public partial class PlayerController : Node2D
         if (inputDir.LengthSquared() > 0f)
         {
             inputDir = inputDir.Normalized();
-            Vector2 desiredPos = Position + inputDir * MoveSpeed * (float)delta;
+            Vector2 desiredPos = Position + inputDir * MoveSpeed * floatDelta;
             Position = ResolveWallCollisions(Position, desiredPos);
         }
 
         QueueRedraw();
+    }
+
+    private void UpdateEnvironmentAndStats(float delta)
+    {
+        float tileSize = _shipManager.TileSize;
+        int gx = Mathf.FloorToInt(Position.X / tileSize);
+        int gy = Mathf.FloorToInt(Position.Y / tileSize);
+
+        // Check if player is standing on an intact pressurized ship tile
+        bool onShipTile = IsWithinGrid(gx, gy);
+        GridTile currentTile = onShipTile ? _shipManager.Grid.GetTile(gx, gy) : GridTile.Empty;
+
+        // In vacuum if floating outside ship bounds or standing on a destroyed/empty tile
+        IsInVacuum = !onShipTile || currentTile.IsEmpty || !currentTile.IsWalkable;
+
+        if (IsInVacuum)
+        {
+            // Deplete oxygen in vacuum
+            Oxygen = Mathf.Max(0f, Oxygen - 10f * delta);
+
+            // Choke / Suffocate if out of oxygen
+            if (Oxygen <= 0f)
+            {
+                Health = Mathf.Max(0f, Health - 15f * delta);
+            }
+        }
+        else
+        {
+            // Refill oxygen inside pressurized ship corridors
+            Oxygen = Mathf.Min(MaxOxygen, Oxygen + 25f * delta);
+        }
     }
 
     private Vector2 ResolveWallCollisions(Vector2 currentPos, Vector2 targetPos)
@@ -153,10 +198,12 @@ public partial class PlayerController : Node2D
     {
         if (_shipManager == null) return;
 
+        // 1. Draw Player Character
         Color playerColor = IsPiloting ? Colors.Cyan : Colors.LawnGreen;
         DrawCircle(Vector2.Zero, Radius, playerColor);
         DrawCircle(Vector2.Zero, Radius * 0.5f, Colors.White);
 
+        // 2. Draw Interaction Prompt
         if (!IsPiloting)
         {
             float tileSize = _shipManager.TileSize;
@@ -183,10 +230,27 @@ public partial class PlayerController : Node2D
             }
         }
 
-        // Draw Tab Inventory UI Overlay
+        // 3. Draw Player HUD (Health & Oxygen Bars)
+        Vector2 hudPos = new Vector2(-120, -110);
+        
+        // Health Bar
+        DrawRect(new Rect2(hudPos, new Vector2(80, 8)), new Color(0.2f, 0.05f, 0.05f, 0.8f), filled: true);
+        DrawRect(new Rect2(hudPos, new Vector2(80 * (Health / MaxHealth), 8)), Colors.Crimson, filled: true);
+        DrawRect(new Rect2(hudPos, new Vector2(80, 8)), Colors.DarkRed, filled: false, width: 1f);
+        DrawString(ThemeDB.FallbackFont, hudPos + new Vector2(85, 7), $"HP {(int)Health}", HorizontalAlignment.Left, -1, 8, Colors.White);
+
+        // Oxygen Bar
+        Vector2 o2Pos = hudPos + new Vector2(0, 12);
+        Color o2Color = IsInVacuum ? Colors.OrangeRed : Colors.Cyan;
+        DrawRect(new Rect2(o2Pos, new Vector2(80, 8)), new Color(0.05f, 0.15f, 0.2f, 0.8f), filled: true);
+        DrawRect(new Rect2(o2Pos, new Vector2(80 * (Oxygen / MaxOxygen), 8)), o2Color, filled: true);
+        DrawRect(new Rect2(o2Pos, new Vector2(80, 8)), Colors.DarkCyan, filled: false, width: 1f);
+        DrawString(ThemeDB.FallbackFont, o2Pos + new Vector2(85, 7), IsInVacuum ? "O2 [VACUUM]" : "O2 [INTACT]", HorizontalAlignment.Left, -1, 8, o2Color);
+
+        // 4. Draw Tab Inventory UI Overlay
         if (_showInventoryUI)
         {
-            Vector2 uiOrigin = new Vector2(-60, -100);
+            Vector2 uiOrigin = new Vector2(-60, -80);
             DrawRect(new Rect2(uiOrigin, new Vector2(120, 80)), new Color(0.05f, 0.08f, 0.12f, 0.85f), filled: true);
             DrawRect(new Rect2(uiOrigin, new Vector2(120, 80)), Colors.Cyan, filled: false, width: 1.5f);
             DrawString(ThemeDB.FallbackFont, uiOrigin + new Vector2(10, 15), "INVENTORY [TAB]", HorizontalAlignment.Left, -1, 9, Colors.Cyan);
