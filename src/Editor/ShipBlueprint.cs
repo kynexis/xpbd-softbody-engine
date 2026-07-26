@@ -11,7 +11,7 @@ public class ShipBlueprint
 {
     public int Width { get; }
     public int Height { get; }
-    private readonly Dictionary<Vector2I, ShipTile> _tiles = new();
+    private readonly Dictionary<Vector2I, GridTile> _tiles = new();
 
     public ShipBlueprint(int width, int height)
     {
@@ -19,7 +19,7 @@ public class ShipBlueprint
         Height = height;
     }
 
-    public void SetTile(int x, int y, ShipTile tile)
+    public void SetTile(int x, int y, GridTile tile)
     {
         Vector2I pos = new Vector2I(x, y);
         if (tile.IsEmpty)
@@ -28,13 +28,13 @@ public class ShipBlueprint
             _tiles[pos] = tile;
     }
 
-    public ShipTile GetTile(int x, int y)
+    public GridTile GetTile(int x, int y)
     {
         Vector2I pos = new Vector2I(x, y);
-        return _tiles.TryGetValue(pos, out var tile) ? tile : ShipTile.Empty;
+        return _tiles.TryGetValue(pos, out var tile) ? tile : GridTile.Empty;
     }
 
-    public Dictionary<Vector2I, ShipTile> GetAllTiles() => _tiles;
+    public Dictionary<Vector2I, GridTile> GetAllTiles() => _tiles;
 
     public void Clear() => _tiles.Clear();
 }

@@ -133,18 +133,18 @@ public partial class ShipBlueprintEditor : Node2D
     {
         if (x < 0 || x >= GridWidth || y < 0 || y >= GridHeight) return;
 
-        ShipTile tile = tileTypeId switch
+        GridTile tile = tileTypeId switch
         {
-            1 => ShipTile.CreateHull(),
-            2 => ShipTile.CreateCorridor(),
-            3 => ShipTile.CreateGenerator(),
-            4 => ShipTile.CreateVent(),
-            5 => ShipTile.CreateThrusterMain(),
-            6 => ShipTile.CreateThrusterReverse(),
-            7 => ShipTile.CreateThrusterStrafe(),
-            8 => ShipTile.CreateRCS(),
-            9 => ShipTile.CreatePilotSeat(),
-            _ => ShipTile.Empty
+            1 => GridTile.CreateHull(),
+            2 => GridTile.CreateCorridor(),
+            3 => GridTile.CreateGenerator(),
+            4 => GridTile.CreateVent(),
+            5 => GridTile.CreateThrusterMain(),
+            6 => GridTile.CreateThrusterReverse(),
+            7 => GridTile.CreateThrusterStrafe(),
+            8 => GridTile.CreateRCS(),
+            9 => GridTile.CreatePilotSeat(),
+            _ => GridTile.Empty
         };
 
         ApplyTileToBlueprint(x, y, tile);
@@ -159,7 +159,7 @@ public partial class ShipBlueprintEditor : Node2D
         }
     }
 
-    private void ApplyTileToBlueprint(int x, int y, ShipTile tile)
+    private void ApplyTileToBlueprint(int x, int y, GridTile tile)
     {
         Blueprint.SetTile(x, y, tile);
         Vector2I coords = new Vector2I(x, y);

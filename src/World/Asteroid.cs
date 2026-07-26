@@ -102,9 +102,9 @@ public partial class Asteroid : RigidBody2D
                 if (dist <= (baseRadius + radiusOffset))
                 {
                     if (dist < baseRadius * 0.35f)
-                        Grid.SetTile(x, y, ShipTile.CreateOre());
+                        Grid.SetTile(x, y, GridTile.CreateOre());
                     else
-                        Grid.SetTile(x, y, ShipTile.CreateRock());
+                        Grid.SetTile(x, y, GridTile.CreateRock());
                 }
             }
         }
@@ -131,7 +131,7 @@ public partial class Asteroid : RigidBody2D
 
         if (tile.Health <= 0f)
         {
-            Grid.SetTile(gx, gy, ShipTile.Empty);
+            Grid.SetTile(gx, gy, GridTile.Empty);
             SDF.RecalculateRegion(Grid, gx, gy, 6);
         }
         else

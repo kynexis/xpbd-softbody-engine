@@ -79,7 +79,7 @@ public class ShipSDFData
                 var tile = grid.GetTile(x, y);
 
                 // Hull tiles have 0 distance
-                if (tile.IsHull)
+                if (tile.IsSolid)
                 {
                     _distances[index] = 0f;
                     continue;
@@ -96,7 +96,7 @@ public class ShipSDFData
                 {
                     for (int sx = sMinX; sx <= sMaxX; sx++)
                     {
-                        if (grid.GetTile(sx, sy).IsHull)
+                        if (grid.GetTile(sx, sy).IsSolid)
                         {
                             float dx = x - sx;
                             float dy = y - sy;

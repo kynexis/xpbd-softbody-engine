@@ -16,7 +16,7 @@ public class ShipGridData
     public int Height { get; }
     public int CellCount => Width * Height;
 
-    private readonly ShipTile[] _tiles;
+    private readonly GridTile[] _tiles;
 
     /// <summary>Accumulates changed cell coordinates during a frame. Deduplicates automatically.</summary>
     private readonly HashSet<Vector2I> _dirtyCells = new();
@@ -28,7 +28,7 @@ public class ShipGridData
 
         Width = width;
         Height = height;
-        _tiles = new ShipTile[width * height];
+        _tiles = new GridTile[width * height];
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -39,20 +39,20 @@ public class ShipGridData
     /// Caller is responsible for bounds-checking via IsInBounds.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ref ShipTile GetTileRef(int x, int y)
+    public ref GridTile GetTileRef(int x, int y)
         => ref _tiles[GetIndex(x, y)];
 
     /// <summary>
     /// Returns a copy of the tile at (x, y). Use GetTileRef for mutation.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ShipTile GetTile(int x, int y)
+    public GridTile GetTile(int x, int y)
         => _tiles[GetIndex(x, y)];
 
     /// <summary>
     /// Sets a tile and marks the cell as dirty for visual sync.
     /// </summary>
-    public void SetTile(int x, int y, ShipTile tile)
+    public void SetTile(int x, int y, GridTile tile)
     {
         _tiles[GetIndex(x, y)] = tile;
         _dirtyCells.Add(new Vector2I(x, y));

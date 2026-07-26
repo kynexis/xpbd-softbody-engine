@@ -74,20 +74,20 @@ public partial class PlayerController : Node2D
 
         var tile = _shipManager.Grid.GetTile(gx, gy);
 
-        if (tile.IsHull || !tile.IsWalkable)
+        if (tile.IsSolid || !tile.IsWalkable)
         {
             // Slide on X axis
             Vector2 slideX = new Vector2(targetPos.X, currentPos.Y);
             int gxX = Mathf.FloorToInt(slideX.X / tileSize);
             int gyX = Mathf.FloorToInt(slideX.Y / tileSize);
-            if (IsWithinGrid(gxX, gyX) && _shipManager.Grid.GetTile(gxX, gyX).IsWalkable && !_shipManager.Grid.GetTile(gxX, gyX).IsHull)
+            if (IsWithinGrid(gxX, gyX) && _shipManager.Grid.GetTile(gxX, gyX).IsWalkable && !_shipManager.Grid.GetTile(gxX, gyX).IsSolid)
                 return slideX;
 
             // Slide on Y axis
             Vector2 slideY = new Vector2(currentPos.X, targetPos.Y);
             int gxY = Mathf.FloorToInt(slideY.X / tileSize);
             int gyY = Mathf.FloorToInt(slideY.Y / tileSize);
-            if (IsWithinGrid(gxY, gyY) && _shipManager.Grid.GetTile(gxY, gyY).IsWalkable && !_shipManager.Grid.GetTile(gxY, gyY).IsHull)
+            if (IsWithinGrid(gxY, gyY) && _shipManager.Grid.GetTile(gxY, gyY).IsWalkable && !_shipManager.Grid.GetTile(gxY, gyY).IsSolid)
                 return slideY;
 
             return currentPos;

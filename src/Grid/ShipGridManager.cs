@@ -178,40 +178,40 @@ public partial class ShipGridManager : Node2D
                     || y < hullThickness || y >= GridHeight - hullThickness;
 
                 if (isHullZone)
-                    Grid.SetTile(x, y, ShipTile.CreateHull());
+                    Grid.SetTile(x, y, GridTile.CreateHull());
                 else
-                    Grid.SetTile(x, y, ShipTile.CreateCorridor());
+                    Grid.SetTile(x, y, GridTile.CreateCorridor());
             }
         }
 
         // Generators & Pilot Chair
-        Grid.SetTile(halfW, halfH, ShipTile.CreatePilotSeat()); // Pilot Seat in ship center!
-        Grid.SetTile(halfW - 1, halfH, ShipTile.CreateGenerator());
-        Grid.SetTile(halfW + 1, halfH, ShipTile.CreateGenerator());
+        Grid.SetTile(halfW, halfH, GridTile.CreatePilotSeat()); // Pilot Seat in ship center!
+        Grid.SetTile(halfW - 1, halfH, GridTile.CreateGenerator());
+        Grid.SetTile(halfW + 1, halfH, GridTile.CreateGenerator());
 
         // Rear Main Thrusters
-        Grid.SetTile(halfW - 2, GridHeight - 1, ShipTile.CreateThrusterMain());
-        Grid.SetTile(halfW - 1, GridHeight - 1, ShipTile.CreateThrusterMain());
-        Grid.SetTile(halfW, GridHeight - 1, ShipTile.CreateThrusterMain());
-        Grid.SetTile(halfW + 1, GridHeight - 1, ShipTile.CreateThrusterMain());
-        Grid.SetTile(halfW + 2, GridHeight - 1, ShipTile.CreateThrusterMain());
+        Grid.SetTile(halfW - 2, GridHeight - 1, GridTile.CreateThrusterMain());
+        Grid.SetTile(halfW - 1, GridHeight - 1, GridTile.CreateThrusterMain());
+        Grid.SetTile(halfW, GridHeight - 1, GridTile.CreateThrusterMain());
+        Grid.SetTile(halfW + 1, GridHeight - 1, GridTile.CreateThrusterMain());
+        Grid.SetTile(halfW + 2, GridHeight - 1, GridTile.CreateThrusterMain());
 
         // Front Reverse Thrusters
-        Grid.SetTile(halfW - 1, 0, ShipTile.CreateThrusterReverse());
-        Grid.SetTile(halfW, 0, ShipTile.CreateThrusterReverse());
-        Grid.SetTile(halfW + 1, 0, ShipTile.CreateThrusterReverse());
+        Grid.SetTile(halfW - 1, 0, GridTile.CreateThrusterReverse());
+        Grid.SetTile(halfW, 0, GridTile.CreateThrusterReverse());
+        Grid.SetTile(halfW + 1, 0, GridTile.CreateThrusterReverse());
 
         // Side Strafe Thrusters
-        Grid.SetTile(0, halfH, ShipTile.CreateThrusterStrafe());
-        Grid.SetTile(0, halfH + 1, ShipTile.CreateThrusterStrafe());
-        Grid.SetTile(GridWidth - 1, halfH, ShipTile.CreateThrusterStrafe());
-        Grid.SetTile(GridWidth - 1, halfH + 1, ShipTile.CreateThrusterStrafe());
+        Grid.SetTile(0, halfH, GridTile.CreateThrusterStrafe());
+        Grid.SetTile(0, halfH + 1, GridTile.CreateThrusterStrafe());
+        Grid.SetTile(GridWidth - 1, halfH, GridTile.CreateThrusterStrafe());
+        Grid.SetTile(GridWidth - 1, halfH + 1, GridTile.CreateThrusterStrafe());
 
         // Corner RCS Turning Thrusters
-        Grid.SetTile(0, 0, ShipTile.CreateRCS());
-        Grid.SetTile(GridWidth - 1, 0, ShipTile.CreateRCS());
-        Grid.SetTile(0, GridHeight - 1, ShipTile.CreateRCS());
-        Grid.SetTile(GridWidth - 1, GridHeight - 1, ShipTile.CreateRCS());
+        Grid.SetTile(0, 0, GridTile.CreateRCS());
+        Grid.SetTile(GridWidth - 1, 0, GridTile.CreateRCS());
+        Grid.SetTile(0, GridHeight - 1, GridTile.CreateRCS());
+        Grid.SetTile(GridWidth - 1, GridHeight - 1, GridTile.CreateRCS());
 
         SyncVisuals();
     }
