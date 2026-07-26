@@ -5,6 +5,7 @@ using SpaceSurvival.Editor;
 using SpaceSurvival.Physics;
 using SpaceSurvival.Player;
 using SpaceSurvival.Ship;
+using SpaceSurvival.World;
 
 namespace SpaceSurvival.Grid;
 
@@ -56,6 +57,9 @@ public partial class ShipGridManager : Node2D
     {
         _player = new PlayerController { Name = "PlayerController" };
         _rigidBody.AddChild(_player);
+
+        var laser = new MiningLaser { Name = "MiningLaser" };
+        _player.AddChild(laser);
     }
 
     private void SetupShipController()
