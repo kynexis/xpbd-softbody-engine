@@ -20,6 +20,7 @@ public partial class PlayerController : Node2D
     public bool IsEVA { get; private set; } = false;
     public Inventory Inventory { get; } = new Inventory(12);
 
+    private float _userZoomFactor = 1.5f; // Mouse wheel zoom level
     private bool _showInventoryUI = false;
     private ShipGridManager _shipManager = null!;
     private Camera2D _camera = null!;
@@ -42,13 +43,9 @@ public partial class PlayerController : Node2D
 
         float floatDelta = (float)delta;
 
-        // 1. Dynamic Camera Tracking & Smooth Zooming
         UpdateCameraTarget(floatDelta);
-
-        // 2. Survival Environmental Stats
         UpdateEnvironmentAndStats(floatDelta);
 
-        // 3. Piloting Seat Lock
         if (IsPiloting)
         {
             if (_currentPilotSeatCoords.HasValue)
@@ -62,7 +59,6 @@ public partial class PlayerController : Node2D
             return;
         }
 
-        // 4. Character Movement
         Vector2 inputDir = Vector2.Zero;
         if (Input.IsKeyPressed(Key.W)) inputDir.Y -= 1f;
         if (Input.IsKeyPressed(Key.S)) inputDir.Y += 1f;
@@ -87,9 +83,8 @@ public partial class PlayerController : Node2D
         Vector2 shipCenterLocal = new Vector2(_shipManager.GridWidth * tileSize * 0.5f, _shipManager.GridHeight * tileSize * 0.5f);
 
         Vector2 targetCamPos = IsPiloting ? shipCenterLocal : Position;
-        Vector2 targetZoom = IsPiloting ? new Vector2(1.0f, 1.0f) : new Vector2(1.6f, 1.6f);
+        Vector2 targetZoom = new Vector2(_userZoomFactor, _userZoomFactor);
 
-        // Smooth camera lerping
         _camera.Position = _camera.Position.Lerp(targetCamPos, delta * 8f);
         _camera.Zoom = _camera.Zoom.Lerp(targetZoom, delta * 5f);
     }
@@ -103,7 +98,6 @@ public partial class PlayerController : Node2D
         bool onShipTile = IsWithinGrid(gx, gy);
         GridTile currentTile = onShipTile ? _shipManager.Grid.GetTile(gx, gy) : GridTile.Empty;
 
-        // In vacuum if floating in open space (IsEVA) or standing on a destroyed/empty breach tile
         IsInVacuum = IsEVA || !onShipTile || currentTile.IsEmpty || !currentTile.IsWalkable;
 
         if (IsInVacuum)
@@ -127,7 +121,6 @@ public partial class PlayerController : Node2D
         int gx = Mathf.FloorToInt(targetPos.X / tileSize);
         int gy = Mathf.FloorToInt(targetPos.Y / tileSize);
 
-        // 1. Outside grid bounds (Deep Space EVA)
         if (!IsWithinGrid(gx, gy))
         {
             IsEVA = true;
@@ -136,20 +129,17 @@ public partial class PlayerController : Node2D
 
         var tile = _shipManager.Grid.GetTile(gx, gy);
 
-        // 2. Blocked by solid hull armor, asteroid rocks, OR sealed airlock doors
-        if (tile.IsSolid || tile.TileTypeId == 15) // Tile 15 = Airlock Door
+        if (tile.IsSolid || tile.TileTypeId == 15)
         {
             return currentPos;
         }
 
-        // 3. Stepping onto an Empty / Breached Hull Tile ➔ Automatic Space Walk (EVA)
         if (tile.IsEmpty)
         {
             IsEVA = true;
             return targetPos;
         }
 
-        // 4. Stepping onto a Walkable Interior Tile ➔ Return to Interior Walking
         if (tile.IsWalkable)
         {
             IsEVA = false;
@@ -166,6 +156,21 @@ public partial class PlayerController : Node2D
 
     public override void _UnhandledInput(InputEvent @event)
     {
+        // Bug 1 Fix: Mouse Wheel Zooming
+        if (@event is InputEventMouseButton wheelEvent && wheelEvent.Pressed)
+        {
+            if (wheelEvent.ButtonIndex == MouseButton.WheelUp)
+            {
+                _userZoomFactor = Mathf.Clamp(_userZoomFactor * 1.15f, 0.4f, 4.0f);
+                GetViewport().SetInputAsHandled();
+            }
+            else if (wheelEvent.ButtonIndex == MouseButton.WheelDown)
+            {
+                _userZoomFactor = Mathf.Clamp(_userZoomFactor * 0.85f, 0.4f, 4.0f);
+                GetViewport().SetInputAsHandled();
+            }
+        }
+
         if (@event is InputEventKey keyEvent && keyEvent.Pressed && !keyEvent.IsEcho())
         {
             if (keyEvent.Keycode == Key.F)
@@ -188,7 +193,6 @@ public partial class PlayerController : Node2D
         int gx = Mathf.FloorToInt(Position.X / tileSize);
         int gy = Mathf.FloorToInt(Position.Y / tileSize);
 
-        // 1. Check for Pilot Seat interaction
         if (!IsEVA)
         {
             if (IsPiloting)
@@ -214,7 +218,6 @@ public partial class PlayerController : Node2D
             }
         }
 
-        // 2. Airlock Door Cycling Interaction
         for (int dy = -1; dy <= 1; dy++)
         {
             for (int dx = -1; dx <= 1; dx++)
@@ -224,7 +227,7 @@ public partial class PlayerController : Node2D
                 if (IsWithinGrid(checkX, checkY))
                 {
                     var tile = _shipManager.Grid.GetTile(checkX, checkY);
-                    if (tile.TileTypeId == 15) // Airlock
+                    if (tile.TileTypeId == 15)
                     {
                         Vector2 airlockCenter = new Vector2((checkX + 0.5f) * tileSize, (checkY + 0.5f) * tileSize);
                         Vector2 shipCenter = new Vector2(_shipManager.GridWidth * 0.5f * tileSize, _shipManager.GridHeight * 0.5f * tileSize);
@@ -232,13 +235,11 @@ public partial class PlayerController : Node2D
 
                         if (!IsEVA)
                         {
-                            // Cycle airlock OUTWARD into space
                             IsEVA = true;
                             Position = airlockCenter + outwardDir * (tileSize * 1.5f);
                         }
                         else
                         {
-                            // Cycle airlock INWARD onto interior corridor
                             IsEVA = false;
                             Position = airlockCenter - outwardDir * (tileSize * 1.5f);
                         }
@@ -253,12 +254,10 @@ public partial class PlayerController : Node2D
     {
         if (_shipManager == null) return;
 
-        // Player Character
         Color playerColor = IsEVA ? Colors.Magenta : (IsPiloting ? Colors.Cyan : Colors.LawnGreen);
         DrawCircle(Vector2.Zero, Radius, playerColor);
         DrawCircle(Vector2.Zero, Radius * 0.5f, Colors.White);
 
-        // Interaction Prompts
         if (!IsPiloting)
         {
             float tileSize = _shipManager.TileSize;
@@ -294,7 +293,6 @@ public partial class PlayerController : Node2D
             }
         }
 
-        // Status Bars HUD
         Vector2 hudPos = new Vector2(-120, -110);
         DrawRect(new Rect2(hudPos, new Vector2(80, 8)), new Color(0.2f, 0.05f, 0.05f, 0.8f), filled: true);
         DrawRect(new Rect2(hudPos, new Vector2(80 * (Health / MaxHealth), 8)), Colors.Crimson, filled: true);
@@ -309,7 +307,6 @@ public partial class PlayerController : Node2D
         string modeLabel = IsEVA ? "O2 [EVA VACUUM]" : (IsInVacuum ? "O2 [VACUUM]" : "O2 [INTACT]");
         DrawString(ThemeDB.FallbackFont, o2Pos + new Vector2(85, 7), modeLabel, HorizontalAlignment.Left, -1, 8, o2Color);
 
-        // Tab Inventory Overlay
         if (_showInventoryUI)
         {
             Vector2 uiOrigin = new Vector2(-60, -80);
