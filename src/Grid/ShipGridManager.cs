@@ -119,13 +119,14 @@ public partial class ShipGridManager : Node2D
             TextureRegionSize = new Vector2I((int)TileSize, (int)TileSize)
         };
 
-        for (int i = 0; i < 10; i++)
+        for (int i = 0; i < 16; i++)
             source.CreateTile(new Vector2I(i, 0));
 
         tileSet.AddSource(source, 0);
         _tileMap.TileSet = tileSet;
         _rigidBody.AddChild(_tileMap);
     }
+
 
     private ImageTexture CreatePlaceholderTexture()
     {
@@ -148,9 +149,9 @@ public partial class ShipGridManager : Node2D
             new Color(0.1f, 0.8f, 0.8f),        // 9: Pilot Seat
             new Color(0.45f, 0.38f, 0.3f),      // 10: Rock
             new Color(0.95f, 0.75f, 0.1f),      // 11: Ore
-            new Color(0.1f, 0.7f, 0.3f),        // 12: Storage Container (Green/Teal)
-            new Color(0.2f, 0.2f, 0.2f),        // 13: Battery
-            new Color(0.2f, 0.2f, 0.2f),        // 14: Life Support
+            new Color(0.1f, 0.7f, 0.3f),        // 12: Storage Container (Teal)
+            new Color(0.2f, 0.8f, 0.2f),        // 13: Battery
+            new Color(0.2f, 0.4f, 0.8f),        // 14: Life Support
             new Color(0.9f, 0.1f, 0.8f),        // 15: Airlock / Exit Door (Magenta)
         };
 
@@ -166,7 +167,7 @@ public partial class ShipGridManager : Node2D
 
     private void SetupPlaceholderAtlas()
     {
-        for (ushort i = 0; i < 10; i++)
+        for (ushort i = 0; i < 16; i++)
             _tileAtlasMap[i] = new Vector2I(i, 0);
     }
 
