@@ -1,4 +1,5 @@
 using Godot;
+using SpaceSurvival.Grid;
 using SpaceSurvival.World;
 
 namespace SpaceSurvival.Player;
@@ -11,26 +12,26 @@ public partial class MiningLaser : Node2D
     private bool _isFiring = false;
     private Vector2 _beamStartPos;
     private Vector2 _beamEndPos;
+    private PlayerController _player = null!;
+    private ShipGridManager _shipManager = null!;
 
     public override void _Ready()
     {
-        ZIndex = 20; // Draw on top of world space objects
-    }
-
-    private SpaceWorld? FindSpaceWorld()
-    {
-        Node? current = this;
-        while (current != null)
-        {
-            if (current is SpaceWorld world)
-                return world;
-            current = current.GetParent();
-        }
-        return GetTree().CurrentScene as SpaceWorld;
+        ZIndex = 20;
+        _player = GetParent<PlayerController>();
+        _shipManager = _player.GetParent().GetParent<ShipGridManager>();
     }
 
     public override void _PhysicsProcess(double delta)
     {
+        // Bug 3 Fix: Do NOT fire if in build mode or piloting the ship!
+        if (Engine.TimeScale == 0f || _player == null || _player.IsPiloting)
+        {
+            _isFiring = false;
+            QueueRedraw();
+            return;
+        }
+
         _isFiring = Input.IsMouseButtonPressed(MouseButton.Left);
 
         if (!_isFiring)
@@ -44,20 +45,40 @@ public partial class MiningLaser : Node2D
         Vector2 dir = (mouseWorld - _beamStartPos).Normalized();
         _beamEndPos = _beamStartPos + dir * LaserRange;
 
-        var spaceWorld = FindSpaceWorld();
+        var spaceWorld = GetTree().CurrentScene as SpaceWorld ?? GetTree().Root.GetNodeOrNull<SpaceWorld>("SpaceWorld");
 
-        if (spaceWorld != null)
+        float maxDist = _beamStartPos.DistanceTo(_beamEndPos);
+        float stepSize = 4f;
+        int totalSteps = Mathf.CeilToInt(maxDist / stepSize);
+
+        bool hitFound = false;
+
+        for (int i = 1; i <= totalSteps && !hitFound; i++)
         {
-            float maxDist = _beamStartPos.DistanceTo(_beamEndPos);
-            float stepSize = 4f; // High precision sampling
-            int totalSteps = Mathf.CeilToInt(maxDist / stepSize);
+            Vector2 sampleWorldPos = _beamStartPos + dir * (i * stepSize);
 
-            bool hitFound = false;
-
-            for (int i = 0; i <= totalSteps && !hitFound; i++)
+            // Bug 4 Fix: Check if laser strikes solid Ship Hull tiles FIRST
+            if (_shipManager != null)
             {
-                Vector2 sampleWorldPos = _beamStartPos + dir * (i * stepSize);
+                Vector2 shipLocal = _shipManager.ToLocal(sampleWorldPos);
+                int sgx = Mathf.FloorToInt(shipLocal.X / _shipManager.TileSize);
+                int sgy = Mathf.FloorToInt(shipLocal.Y / _shipManager.TileSize);
 
+                if (_shipManager.Grid.IsInBounds(sgx, sgy))
+                {
+                    var shipTile = _shipManager.Grid.GetTile(sgx, sgy);
+                    if (shipTile.IsSolid)
+                    {
+                        _beamEndPos = sampleWorldPos;
+                        hitFound = true; // Stop laser at hull surface, 0 damage!
+                        break;
+                    }
+                }
+            }
+
+            // Check if laser strikes Asteroid tiles
+            if (spaceWorld != null)
+            {
                 foreach (Node child in spaceWorld.GetChildren())
                 {
                     if (child is Asteroid asteroid)
@@ -83,11 +104,9 @@ public partial class MiningLaser : Node2D
         Vector2 localStart = ToLocal(_beamStartPos);
         Vector2 localEnd = ToLocal(_beamEndPos);
 
-        // Bright laser beam
         DrawLine(localStart, localEnd, new Color(1f, 0.2f, 0.1f, 0.8f), 5f);
         DrawLine(localStart, localEnd, Colors.White, 2f);
 
-        // Impact spark
         DrawCircle(localEnd, 5f, Colors.Orange);
         DrawCircle(localEnd, 2.5f, Colors.Yellow);
     }
