@@ -351,13 +351,20 @@ public partial class ShipGridManager : Node2D
         {
             if (keyEvent.Keycode == Key.B)
             {
+                // Bug 2 Fix: Do NOT allow entering Build Mode if player is space-walking outside (EVA)!
+                if (_player != null && _player.IsEVA)
+                {
+                    return;
+                }
+
                 ToggleBuildMode();
                 GetViewport().SetInputAsHandled();
                 return;
             }
         }
 
-        if (@event is InputEventMouseButton wheelEvent && wheelEvent.Pressed)
+        // Forward Mouse Wheel zoom to camera when in build mode
+        if (_isBuildMode && @event is InputEventMouseButton wheelEvent && wheelEvent.Pressed)
         {
             if (wheelEvent.ButtonIndex == MouseButton.WheelUp)
             {
