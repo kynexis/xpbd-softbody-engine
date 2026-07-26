@@ -130,7 +130,7 @@ public partial class ShipGridManager : Node2D
     private ImageTexture CreatePlaceholderTexture()
     {
         int tileSize = (int)TileSize;
-        int cols = 10;
+        int cols = 16;
 
         var image = Image.CreateEmpty(cols * tileSize, tileSize, false, Image.Format.Rgba8);
 
@@ -141,18 +141,24 @@ public partial class ShipGridManager : Node2D
             new Color(0.3f, 0.35f, 0.4f),       // 2: corridor
             new Color(0.6f, 0.5f, 0.2f),        // 3: generator
             new Color(0.2f, 0.5f, 0.3f),        // 4: vent
-            new Color(0.9f, 0.3f, 0.1f),        // 5: Main Thruster (Orange)
-            new Color(0.8f, 0.2f, 0.5f),        // 6: Reverse Thruster (Pink)
-            new Color(0.2f, 0.6f, 0.9f),        // 7: Strafe Thruster (Blue)
-            new Color(0.9f, 0.8f, 0.2f),        // 8: RCS Thruster (Yellow)
-            new Color(0.1f, 0.8f, 0.8f),        // 9: Pilot Seat / Cockpit (Cyan)
+            new Color(0.9f, 0.3f, 0.1f),        // 5: Main Thruster
+            new Color(0.8f, 0.2f, 0.5f),        // 6: Reverse Thruster
+            new Color(0.2f, 0.6f, 0.9f),        // 7: Strafe Thruster
+            new Color(0.9f, 0.8f, 0.2f),        // 8: RCS Thruster
+            new Color(0.1f, 0.8f, 0.8f),        // 9: Pilot Seat
+            new Color(0.45f, 0.38f, 0.3f),      // 10: Rock
+            new Color(0.95f, 0.75f, 0.1f),      // 11: Ore
+            new Color(0.1f, 0.7f, 0.3f),        // 12: Storage Container (Green/Teal)
+            new Color(0.2f, 0.2f, 0.2f),        // 13: Battery
+            new Color(0.2f, 0.2f, 0.2f),        // 14: Life Support
+            new Color(0.9f, 0.1f, 0.8f),        // 15: Airlock / Exit Door (Magenta)
         };
 
         for (int i = 0; i < cols; i++)
         {
             for (int y = 0; y < tileSize; y++)
-                for (int x = 0; x < tileSize; x++)
-                    image.SetPixel(i * tileSize + x, y, colors[i]);
+            for (int x = 0; x < tileSize; x++)
+                image.SetPixel(i * tileSize + x, y, colors[i]);
         }
 
         return ImageTexture.CreateFromImage(image);
@@ -184,21 +190,24 @@ public partial class ShipGridManager : Node2D
             }
         }
 
-        // Generators & Pilot Chair
-        Grid.SetTile(halfW, halfH, GridTile.CreatePilotSeat()); // Pilot Seat in ship center!
+        // Generators, Storage & Pilot Chair
+        Grid.SetTile(halfW, halfH, GridTile.CreatePilotSeat());
         Grid.SetTile(halfW - 1, halfH, GridTile.CreateGenerator());
         Grid.SetTile(halfW + 1, halfH, GridTile.CreateGenerator());
+        Grid.SetTile(halfW, halfH + 2, GridTile.CreateStorage()); // Storage Container
+
+        // AIRLOCK DOORS on Top and Bottom Hull!
+        Grid.SetTile(halfW, 0, GridTile.CreateAirlock());
+        Grid.SetTile(halfW, GridHeight - 1, GridTile.CreateAirlock());
 
         // Rear Main Thrusters
         Grid.SetTile(halfW - 2, GridHeight - 1, GridTile.CreateThrusterMain());
         Grid.SetTile(halfW - 1, GridHeight - 1, GridTile.CreateThrusterMain());
-        Grid.SetTile(halfW, GridHeight - 1, GridTile.CreateThrusterMain());
         Grid.SetTile(halfW + 1, GridHeight - 1, GridTile.CreateThrusterMain());
         Grid.SetTile(halfW + 2, GridHeight - 1, GridTile.CreateThrusterMain());
 
         // Front Reverse Thrusters
         Grid.SetTile(halfW - 1, 0, GridTile.CreateThrusterReverse());
-        Grid.SetTile(halfW, 0, GridTile.CreateThrusterReverse());
         Grid.SetTile(halfW + 1, 0, GridTile.CreateThrusterReverse());
 
         // Side Strafe Thrusters
