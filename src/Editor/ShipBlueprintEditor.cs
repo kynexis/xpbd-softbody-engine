@@ -24,6 +24,7 @@ public partial class ShipBlueprintEditor : Node2D
     private Label _selectedTileLabel = null!;
 
     private ushort _selectedTileTypeId = 1;
+    private byte _currentRotation = 0; // 0=0°, 1=90°, 2=180°, 3=270°
     private bool _isSymmetryActive = true;
     private float _symmetryAxisX = 16f;
 
@@ -35,7 +36,6 @@ public partial class ShipBlueprintEditor : Node2D
         CreateOverlay();
         BuildEditorUI();
 
-        // Default to hidden
         SetEditorVisible(false);
     }
 
@@ -67,8 +67,27 @@ public partial class ShipBlueprintEditor : Node2D
             TextureRegionSize = new Vector2I((int)TileSize, (int)TileSize)
         };
 
+        // Setup base tiles + Godot 4 alternative rotation transforms!
         for (int i = 0; i < 16; i++)
-            source.CreateTile(new Vector2I(i, 0));
+        {
+            Vector2I atlasCoords = new Vector2I(i, 0);
+            source.CreateTile(atlasCoords);
+
+            // Create alternative tile 1 (90° rotation)
+            int alt1 = source.CreateAlternativeTile(atlasCoords);
+            var data1 = source.GetTileData(atlasCoords, alt1);
+            data1.Transpose = true; data1.FlipV = true;
+
+            // Create alternative tile 2 (180° rotation)
+            int alt2 = source.CreateAlternativeTile(atlasCoords);
+            var data2 = source.GetTileData(atlasCoords, alt2);
+            data2.FlipH = true; data2.FlipV = true;
+
+            // Create alternative tile 3 (270° rotation)
+            int alt3 = source.CreateAlternativeTile(atlasCoords);
+            var data3 = source.GetTileData(atlasCoords, alt3);
+            data3.Transpose = true; data3.FlipH = true;
+        }
 
         tileSet.AddSource(source, 0);
         _tileMap.TileSet = tileSet;
@@ -88,24 +107,24 @@ public partial class ShipBlueprintEditor : Node2D
             new Color(0.3f, 0.35f, 0.4f),       // 2: corridor
             new Color(0.6f, 0.5f, 0.2f),        // 3: generator
             new Color(0.2f, 0.5f, 0.3f),        // 4: vent
-            new Color(0.9f, 0.3f, 0.1f),        // 5: Main Thruster
-            new Color(0.8f, 0.2f, 0.5f),        // 6: Reverse Thruster
-            new Color(0.2f, 0.6f, 0.9f),        // 7: Strafe Thruster
-            new Color(0.9f, 0.8f, 0.2f),        // 8: RCS Thruster
+            new Color(0.9f, 0.3f, 0.1f),        // 5: Thruster Engine
+            new Color(0.8f, 0.2f, 0.5f),        // 6: Unused
+            new Color(0.2f, 0.6f, 0.9f),        // 7: Unused
+            new Color(0.9f, 0.8f, 0.2f),        // 8: Unused
             new Color(0.1f, 0.8f, 0.8f),        // 9: Pilot Seat
             new Color(0.45f, 0.38f, 0.3f),      // 10: Rock
             new Color(0.95f, 0.75f, 0.1f),      // 11: Ore
-            new Color(0.1f, 0.7f, 0.3f),        // 12: Storage Container (Teal/Emerald)
-            new Color(0.2f, 0.8f, 0.2f),        // 13: Battery (Bright Green)
-            new Color(0.2f, 0.4f, 0.8f),        // 14: Life Support (Royal Blue)
-            new Color(0.9f, 0.1f, 0.8f),        // 15: Airlock Door (Bright Magenta)
+            new Color(0.1f, 0.7f, 0.3f),        // 12: Storage Container
+            new Color(0.2f, 0.8f, 0.2f),        // 13: Battery
+            new Color(0.2f, 0.4f, 0.8f),        // 14: Life Support
+            new Color(0.9f, 0.1f, 0.8f),        // 15: Airlock
         };
 
         for (int i = 0; i < cols; i++)
         {
             for (int y = 0; y < tileSize; y++)
-            for (int x = 0; x < tileSize; x++)
-                image.SetPixel(i * tileSize + x, y, colors[i]);
+                for (int x = 0; x < tileSize; x++)
+                    image.SetPixel(i * tileSize + x, y, colors[i]);
         }
 
         return ImageTexture.CreateFromImage(image);
@@ -119,7 +138,8 @@ public partial class ShipBlueprintEditor : Node2D
             GridHeight = GridHeight,
             TileSize = TileSize,
             ShowSymmetry = _isSymmetryActive,
-            SymmetryAxisX = _symmetryAxisX
+            SymmetryAxisX = _symmetryAxisX,
+            CurrentRotation = _currentRotation
         };
         AddChild(_overlay);
     }
@@ -148,7 +168,6 @@ public partial class ShipBlueprintEditor : Node2D
         var vbox = new VBoxContainer();
         mainPanel.AddChild(vbox);
 
-        // --- Row 1: Category Selection Tabs ---
         var categoryRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         vbox.AddChild(categoryRow);
 
@@ -160,13 +179,12 @@ public partial class ShipBlueprintEditor : Node2D
         categoryRow.AddChild(btnFlight);
         categoryRow.AddChild(btnInterior);
 
-        // --- Row 2: Selected Tool Label & Action Controls ---
         var toolRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         vbox.AddChild(toolRow);
 
-        _selectedTileLabel = new Label { Text = " Selected: Hull Armor (1) " };
+        _selectedTileLabel = new Label { Text = " Selected: Hull Armor (0°) " };
         _symmetryButton = new Button { Text = " Symmetry: ON (S) " };
-        var applyButton = new Button { Text = " APPLY (B) " };
+        var applyButton = new Button { Text = " MAKE IT SO / APPLY (B) " };
 
         _symmetryButton.Pressed += () => ToggleSymmetry();
         applyButton.Pressed += () => CloseEditorAndApply();
@@ -175,7 +193,6 @@ public partial class ShipBlueprintEditor : Node2D
         toolRow.AddChild(_symmetryButton);
         toolRow.AddChild(applyButton);
 
-        // --- Row 3: Tile Palette Buttons ---
         _paletteContainer = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         vbox.AddChild(_paletteContainer);
 
@@ -198,12 +215,9 @@ public partial class ShipBlueprintEditor : Node2D
     private void ShowCategoryFlight()
     {
         ClearPaletteButtons();
-        AddTileButton("Main Thruster", 5);
-        AddTileButton("Reverse Thruster", 6);
-        AddTileButton("Strafe Thruster", 7);
-        AddTileButton("RCS Steering", 8);
+        AddTileButton("Thruster Engine (R to Rotate)", 5);
         AddTileButton("Generator", 3);
-        AddTileButton("Battery (Capacity)", 13);
+        AddTileButton("Battery", 13);
     }
 
     private void ShowCategoryInterior()
@@ -233,7 +247,21 @@ public partial class ShipBlueprintEditor : Node2D
     private void SelectTileType(string name, ushort tileTypeId)
     {
         _selectedTileTypeId = tileTypeId;
-        _selectedTileLabel.Text = $" Selected: {name} ({tileTypeId}) ";
+        UpdateTileLabel();
+    }
+
+    private void RotateSelectedTile()
+    {
+        _currentRotation = (byte)((_currentRotation + 1) % 4);
+        _overlay.CurrentRotation = _currentRotation;
+        _overlay.QueueRedraw();
+        UpdateTileLabel();
+    }
+
+    private void UpdateTileLabel()
+    {
+        int deg = _currentRotation * 90;
+        _selectedTileLabel.Text = $" Selected: Tile {_selectedTileTypeId} ({deg}°) [Press R to Rotate] ";
     }
 
     private void ToggleSymmetry()
@@ -308,10 +336,7 @@ public partial class ShipBlueprintEditor : Node2D
             2 => GridTile.CreateCorridor(),
             3 => GridTile.CreateGenerator(),
             4 => GridTile.CreateVent(),
-            5 => GridTile.CreateThrusterMain(),
-            6 => GridTile.CreateThrusterReverse(),
-            7 => GridTile.CreateThrusterStrafe(),
-            8 => GridTile.CreateRCS(),
+            5 => GridTile.CreateThruster(_currentRotation), // Applies current R rotation!
             9 => GridTile.CreatePilotSeat(),
             12 => GridTile.CreateStorage(),
             13 => GridTile.CreateBattery(),
@@ -327,7 +352,17 @@ public partial class ShipBlueprintEditor : Node2D
             int mirroredX = Mathf.RoundToInt(2 * _symmetryAxisX - x - 1);
             if (mirroredX >= 0 && mirroredX < GridWidth)
             {
-                ApplyTileToBlueprint(mirroredX, y, tile);
+                // Invert horizontal rotation for mirrored thrusters!
+                byte mirrorRotation = _currentRotation switch
+                {
+                    1 => 3, // Right -> Left
+                    3 => 1, // Left -> Right
+                    _ => _currentRotation // North/South stays same
+                };
+
+                GridTile mirrorTile = tile;
+                mirrorTile.Rotation = mirrorRotation;
+                ApplyTileToBlueprint(mirroredX, y, mirrorTile);
             }
         }
     }
@@ -338,9 +373,14 @@ public partial class ShipBlueprintEditor : Node2D
         Vector2I coords = new Vector2I(x, y);
 
         if (tile.IsEmpty)
+        {
             _tileMap.SetCell(coords, -1);
+        }
         else
-            _tileMap.SetCell(coords, 0, new Vector2I(tile.TileTypeId, 0));
+        {
+            // Pass rotation as alternativeTile parameter!
+            _tileMap.SetCell(coords, 0, new Vector2I(tile.TileTypeId, 0), alternativeTile: tile.Rotation);
+        }
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -350,6 +390,10 @@ public partial class ShipBlueprintEditor : Node2D
             if (keyEvent.Keycode == Key.S)
             {
                 ToggleSymmetry();
+            }
+            else if (keyEvent.Keycode == Key.R)
+            {
+                RotateSelectedTile(); // Press R to rotate tile!
             }
         }
 

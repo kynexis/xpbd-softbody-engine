@@ -137,7 +137,28 @@ public partial class ShipGridManager : Node2D
         };
 
         for (int i = 0; i < 16; i++)
-            source.CreateTile(new Vector2I(i, 0));
+        {
+            Vector2I atlasCoords = new Vector2I(i, 0);
+            source.CreateTile(atlasCoords);
+
+            // Alt 1 = 90° Rotation
+            int alt1 = source.CreateAlternativeTile(atlasCoords);
+            var data1 = source.GetTileData(atlasCoords, alt1);
+            data1.Transpose = true; 
+            data1.FlipV = true;
+
+            // Alt 2 = 180° Rotation
+            int alt2 = source.CreateAlternativeTile(atlasCoords);
+            var data2 = source.GetTileData(atlasCoords, alt2);
+            data2.FlipH = true; 
+            data2.FlipV = true;
+
+            // Alt 3 = 270° Rotation
+            int alt3 = source.CreateAlternativeTile(atlasCoords);
+            var data3 = source.GetTileData(atlasCoords, alt3);
+            data3.Transpose = true; 
+            data3.FlipH = true;
+        }
 
         tileSet.AddSource(source, 0);
         _tileMap.TileSet = tileSet;
@@ -219,27 +240,29 @@ public partial class ShipGridManager : Node2D
         Grid.SetTile(halfW, 0, GridTile.CreateAirlock());
         Grid.SetTile(halfW, GridHeight - 1, GridTile.CreateAirlock());
 
-        // Rear Thrusters
-        Grid.SetTile(halfW - 2, GridHeight - 1, GridTile.CreateThrusterMain());
-        Grid.SetTile(halfW - 1, GridHeight - 1, GridTile.CreateThrusterMain());
-        Grid.SetTile(halfW + 1, GridHeight - 1, GridTile.CreateThrusterMain());
-        Grid.SetTile(halfW + 2, GridHeight - 1, GridTile.CreateThrusterMain());
+        // Rear Main Thrusters (Rotation 0 = Facing Down/South -> Pushes Forward)
+        Grid.SetTile(halfW - 2, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
+        Grid.SetTile(halfW - 1, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
+        Grid.SetTile(halfW + 1, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
+        Grid.SetTile(halfW + 2, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
 
-        // Reverse Thrusters
-        Grid.SetTile(halfW - 1, 0, GridTile.CreateThrusterReverse());
-        Grid.SetTile(halfW + 1, 0, GridTile.CreateThrusterReverse());
+        // Front Reverse Thrusters (Rotation 2 = Facing Up/North -> Pushes Reverse)
+        Grid.SetTile(halfW - 1, 0, GridTile.CreateThruster(rotation: 2));
+        Grid.SetTile(halfW + 1, 0, GridTile.CreateThruster(rotation: 2));
 
-        // Strafe Thrusters
-        Grid.SetTile(0, halfH, GridTile.CreateThrusterStrafe());
-        Grid.SetTile(0, halfH + 1, GridTile.CreateThrusterStrafe());
-        Grid.SetTile(GridWidth - 1, halfH, GridTile.CreateThrusterStrafe());
-        Grid.SetTile(GridWidth - 1, halfH + 1, GridTile.CreateThrusterStrafe());
+        // Left Strafe Thrusters (Rotation 3 = Facing Left/West -> Pushes Right)
+        Grid.SetTile(0, halfH, GridTile.CreateThruster(rotation: 3));
+        Grid.SetTile(0, halfH + 1, GridTile.CreateThruster(rotation: 3));
 
-        // Corner RCS Turning
-        Grid.SetTile(0, 0, GridTile.CreateRCS());
-        Grid.SetTile(GridWidth - 1, 0, GridTile.CreateRCS());
-        Grid.SetTile(0, GridHeight - 1, GridTile.CreateRCS());
-        Grid.SetTile(GridWidth - 1, GridHeight - 1, GridTile.CreateRCS());
+        // Right Strafe Thrusters (Rotation 1 = Facing Right/East -> Pushes Left)
+        Grid.SetTile(GridWidth - 1, halfH, GridTile.CreateThruster(rotation: 1));
+        Grid.SetTile(GridWidth - 1, halfH + 1, GridTile.CreateThruster(rotation: 1));
+
+        // Corner RCS Turning Thrusters
+        Grid.SetTile(0, 0, GridTile.CreateThruster(rotation: 2));
+        Grid.SetTile(GridWidth - 1, 0, GridTile.CreateThruster(rotation: 2));
+        Grid.SetTile(0, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
+        Grid.SetTile(GridWidth - 1, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
 
         SyncVisuals();
     }
@@ -262,7 +285,8 @@ public partial class ShipGridManager : Node2D
                 ? mapped
                 : new Vector2I(1, 0);
 
-            _tileMap.SetCell(cell, 0, atlasPos);
+            // Pass tile.Rotation so live ship tiles render in their rotated orientations!
+            _tileMap.SetCell(cell, 0, atlasPos, alternativeTile: tile.Rotation);
         }
     }
 

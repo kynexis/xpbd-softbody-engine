@@ -8,6 +8,15 @@ public struct GridTile
     public float Health;
     public byte PowerSupply;
     public byte Flags; // bit0=IsSolid, bit1=IsWalkable, bit2=IsPowered, bit3=IsVent, bit4=IsThruster, bit5=IsPilotSeat, bit6=IsNatural, bit7=IsBiological
+    
+    /// <summary>
+    /// Tile Rotation in 90-degree steps:
+    /// 0 = 0° (South/Down)
+    /// 1 = 90° (East/Right)
+    /// 2 = 180° (North/Up)
+    /// 3 = 270° (West/Left)
+    /// </summary>
+    public byte Rotation;
 
     public bool IsEmpty => TileTypeId == 0;
     public bool IsIntact => Health > 0.01f;
@@ -31,15 +40,20 @@ public struct GridTile
     public static GridTile CreateCorridor(float health = 1f) => new GridTile { TileTypeId = 2, Health = health, Flags = 2 };
     public static GridTile CreateGenerator(float health = 1f, byte powerSupply = 10) => new GridTile { TileTypeId = 3, Health = health, PowerSupply = powerSupply, Flags = (byte)(1 | 4) };
     public static GridTile CreateVent(float health = 1f) => new GridTile { TileTypeId = 4, Health = health, Flags = (byte)(2 | 8) };
-    public static GridTile CreateThrusterMain(float health = 1f) => new GridTile { TileTypeId = 5, Health = health, Flags = (byte)(1 | 16) };
-    public static GridTile CreateThrusterReverse(float health = 1f) => new GridTile { TileTypeId = 6, Health = health, Flags = (byte)(1 | 16) };
-    public static GridTile CreateThrusterStrafe(float health = 1f) => new GridTile { TileTypeId = 7, Health = health, Flags = (byte)(1 | 16) };
-    public static GridTile CreateRCS(float health = 1f) => new GridTile { TileTypeId = 8, Health = health, Flags = (byte)(1 | 16) };
-    public static GridTile CreatePilotSeat(float health = 1f) => new GridTile { TileTypeId = 9, Health = health, Flags = (byte)(2 | 32) };
+    
+    // Unified Rotatable Thruster (TileTypeId = 5)
+    public static GridTile CreateThruster(byte rotation = 0, float health = 1f) => new GridTile 
+    { 
+        TileTypeId = 5, 
+        Health = health, 
+        Flags = (byte)(1 | 16), // IsSolid | IsThruster
+        Rotation = rotation 
+    };
 
+    public static GridTile CreatePilotSeat(float health = 1f) => new GridTile { TileTypeId = 9, Health = health, Flags = (byte)(2 | 32) };
     public static GridTile CreateStorage(float health = 1f) => new GridTile { TileTypeId = 12, Health = health, Flags = 1 };
-    public static GridTile CreateBattery(float health = 1f) => new GridTile { TileTypeId = 13, Health = health, Flags = (byte)(1 | 4) }; // IsSolid | IsPowered
-    public static GridTile CreateLifeSupport(float health = 1f) => new GridTile { TileTypeId = 14, Health = health, Flags = (byte)(1 | 4) }; // IsSolid | IsPowered
+    public static GridTile CreateBattery(float health = 1f) => new GridTile { TileTypeId = 13, Health = health, Flags = (byte)(1 | 4) };
+    public static GridTile CreateLifeSupport(float health = 1f) => new GridTile { TileTypeId = 14, Health = health, Flags = (byte)(1 | 4) };
     public static GridTile CreateAirlock(float health = 1f) => new GridTile { TileTypeId = 15, Health = health, Flags = 1 };
 
     // --- Natural Tile Factories ---

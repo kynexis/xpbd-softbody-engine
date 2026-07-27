@@ -133,6 +133,9 @@ public class ShipGridData
     /// <summary>
     /// Scans the 1D grid array and calculates total available thrust power per direction.
     /// </summary>
+    /// <summary>
+    /// Scans the 1D grid array and calculates total thrust power based on tile rotation.
+    /// </summary>
     public ThrustCapabilities GetThrustCapabilities(float powerPerThruster = 1500f, float torquePerRCS = 500f)
     {
         ThrustCapabilities capabilities = default;
@@ -142,15 +145,16 @@ public class ShipGridData
             var tile = _tiles[i];
             if (tile.IsEmpty || tile.Health <= 0f) continue;
 
-            switch (tile.TileTypeId)
+            if (tile.TileTypeId == 5) // Unified Thruster Tile
             {
-                case 5: capabilities.ForwardPower += powerPerThruster; break;
-                case 6: capabilities.ReversePower += powerPerThruster; break;
-                case 7: 
-                    capabilities.StrafeLeftPower += powerPerThruster; 
-                    capabilities.StrafeRightPower += powerPerThruster; 
-                    break;
-                case 8: capabilities.TurnPower += torquePerRCS; break;
+                switch (tile.Rotation)
+                {
+                    case 0: capabilities.ForwardPower += powerPerThruster; break;    // Facing Down/South -> Pushes Forward
+                    case 2: capabilities.ReversePower += powerPerThruster; break;    // Facing Up/North -> Pushes Reverse
+                    case 1: capabilities.StrafeLeftPower += powerPerThruster; break; // Facing Right/East -> Pushes Left
+                    case 3: capabilities.StrafeRightPower += powerPerThruster; break;// Facing Left/West -> Pushes Right
+                }
+                capabilities.TurnPower += torquePerRCS; // Adds turning agility
             }
         }
 
