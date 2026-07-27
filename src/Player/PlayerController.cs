@@ -20,8 +20,11 @@ public partial class PlayerController : Node2D
     public bool IsEVA { get; private set; } = false;
     public Inventory Inventory { get; } = new Inventory(12);
 
-    private float _userZoomFactor = 1.5f; // Mouse wheel zoom level
+    private float _userZoomFactor = 1.5f;
     private bool _showInventoryUI = false;
+    private bool _showStorageUI = false;
+    private Vector2I? _currentStorageCoords = null;
+
     private ShipGridManager _shipManager = null!;
     private Camera2D _camera = null!;
     private Vector2I? _currentPilotSeatCoords = null;
@@ -57,6 +60,18 @@ public partial class PlayerController : Node2D
                 );
             }
             return;
+        }
+
+        // Close storage UI if player walks too far away from the container
+        if (_showStorageUI && _currentStorageCoords.HasValue)
+        {
+            float tileSize = _shipManager.TileSize;
+            Vector2 containerWorld = new Vector2((_currentStorageCoords.Value.X + 0.5f) * tileSize, (_currentStorageCoords.Value.Y + 0.5f) * tileSize);
+            if (Position.DistanceTo(containerWorld) > tileSize * 3.5f)
+            {
+                _showStorageUI = false;
+                _currentStorageCoords = null;
+            }
         }
 
         Vector2 inputDir = Vector2.Zero;
@@ -156,7 +171,6 @@ public partial class PlayerController : Node2D
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        // Bug 1 Fix: Mouse Wheel Zooming
         if (@event is InputEventMouseButton wheelEvent && wheelEvent.Pressed)
         {
             if (wheelEvent.ButtonIndex == MouseButton.WheelUp)
@@ -181,10 +195,40 @@ public partial class PlayerController : Node2D
             else if (keyEvent.Keycode == Key.Tab)
             {
                 _showInventoryUI = !_showInventoryUI;
+                _showStorageUI = false; // Close storage if Tab is pressed
                 QueueRedraw();
                 GetViewport().SetInputAsHandled();
             }
+            else if (_showStorageUI && keyEvent.Keycode == Key.X)
+            {
+                // Quick Action: Press X to Deposit All Mined Ore into Storage!
+                DepositAllOreToCurrentStorage();
+                GetViewport().SetInputAsHandled();
+            }
         }
+    }
+
+    private void DepositAllOreToCurrentStorage()
+    {
+        if (!_currentStorageCoords.HasValue) return;
+
+        var storageInv = _shipManager.GetStorageInventory(_currentStorageCoords.Value);
+
+        ItemType[] ores = { ItemType.GoldOre, ItemType.RockChunk, ItemType.IronIngot };
+
+        foreach (var oreType in ores)
+        {
+            int count = Inventory.GetItemCount(oreType);
+            if (count > 0)
+            {
+                if (storageInv.AddItem(oreType, count))
+                {
+                    Inventory.RemoveItem(oreType, count);
+                }
+            }
+        }
+
+        QueueRedraw();
     }
 
     private void HandleObjectInteraction()
@@ -193,8 +237,17 @@ public partial class PlayerController : Node2D
         int gx = Mathf.FloorToInt(Position.X / tileSize);
         int gy = Mathf.FloorToInt(Position.Y / tileSize);
 
+        // Close storage UI if currently open
+        if (_showStorageUI)
+        {
+            _showStorageUI = false;
+            _currentStorageCoords = null;
+            return;
+        }
+
         if (!IsEVA)
         {
+            // 1. Check for Pilot Seat
             if (IsPiloting)
             {
                 IsPiloting = false;
@@ -216,8 +269,30 @@ public partial class PlayerController : Node2D
                     }
                 }
             }
+
+            // 2. Check for Storage Container Interaction
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int checkX = gx + dx;
+                    int checkY = gy + dy;
+                    if (IsWithinGrid(checkX, checkY))
+                    {
+                        var tile = _shipManager.Grid.GetTile(checkX, checkY);
+                        if (tile.TileTypeId == 12) // Storage Container
+                        {
+                            _showStorageUI = true;
+                            _showInventoryUI = false;
+                            _currentStorageCoords = new Vector2I(checkX, checkY);
+                            return;
+                        }
+                    }
+                }
+            }
         }
 
+        // 3. Check for Airlock Interaction
         for (int dy = -1; dy <= 1; dy++)
         {
             for (int dx = -1; dx <= 1; dx++)
@@ -227,7 +302,7 @@ public partial class PlayerController : Node2D
                 if (IsWithinGrid(checkX, checkY))
                 {
                     var tile = _shipManager.Grid.GetTile(checkX, checkY);
-                    if (tile.TileTypeId == 15)
+                    if (tile.TileTypeId == 15) // Airlock
                     {
                         Vector2 airlockCenter = new Vector2((checkX + 0.5f) * tileSize, (checkY + 0.5f) * tileSize);
                         Vector2 shipCenter = new Vector2(_shipManager.GridWidth * 0.5f * tileSize, _shipManager.GridHeight * 0.5f * tileSize);
@@ -258,7 +333,8 @@ public partial class PlayerController : Node2D
         DrawCircle(Vector2.Zero, Radius, playerColor);
         DrawCircle(Vector2.Zero, Radius * 0.5f, Colors.White);
 
-        if (!IsPiloting)
+        // Interaction Prompts
+        if (!IsPiloting && !_showStorageUI)
         {
             float tileSize = _shipManager.TileSize;
             int gx = Mathf.FloorToInt(Position.X / tileSize);
@@ -266,6 +342,7 @@ public partial class PlayerController : Node2D
 
             bool nearSeat = false;
             bool nearAirlock = false;
+            bool nearStorage = false;
 
             for (int dy = -1; dy <= 1; dy++)
             {
@@ -278,6 +355,7 @@ public partial class PlayerController : Node2D
                         var tile = _shipManager.Grid.GetTile(checkX, checkY);
                         if (tile.IsPilotSeat) nearSeat = true;
                         if (tile.TileTypeId == 15) nearAirlock = true;
+                        if (tile.TileTypeId == 12) nearStorage = true;
                     }
                 }
             }
@@ -286,6 +364,10 @@ public partial class PlayerController : Node2D
             {
                 DrawString(ThemeDB.FallbackFont, new Vector2(-12, -12), "[F] Pilot", HorizontalAlignment.Left, -1, 10, Colors.Yellow);
             }
+            else if (nearStorage && !IsEVA)
+            {
+                DrawString(ThemeDB.FallbackFont, new Vector2(-22, -12), "[F] Storage", HorizontalAlignment.Left, -1, 10, Colors.SpringGreen);
+            }
             else if (nearAirlock)
             {
                 string prompt = IsEVA ? "[F] Board Ship" : "[F] Exit Airlock";
@@ -293,6 +375,7 @@ public partial class PlayerController : Node2D
             }
         }
 
+        // HUD Status Bars
         Vector2 hudPos = new Vector2(-120, -110);
         DrawRect(new Rect2(hudPos, new Vector2(80, 8)), new Color(0.2f, 0.05f, 0.05f, 0.8f), filled: true);
         DrawRect(new Rect2(hudPos, new Vector2(80 * (Health / MaxHealth), 8)), Colors.Crimson, filled: true);
@@ -307,7 +390,8 @@ public partial class PlayerController : Node2D
         string modeLabel = IsEVA ? "O2 [EVA VACUUM]" : (IsInVacuum ? "O2 [VACUUM]" : "O2 [INTACT]");
         DrawString(ThemeDB.FallbackFont, o2Pos + new Vector2(85, 7), modeLabel, HorizontalAlignment.Left, -1, 8, o2Color);
 
-        if (_showInventoryUI)
+        // Tab Inventory Overlay
+        if (_showInventoryUI && !_showStorageUI)
         {
             Vector2 uiOrigin = new Vector2(-60, -80);
             DrawRect(new Rect2(uiOrigin, new Vector2(120, 80)), new Color(0.05f, 0.08f, 0.12f, 0.85f), filled: true);
@@ -322,6 +406,45 @@ public partial class PlayerController : Node2D
                 DrawString(ThemeDB.FallbackFont, uiOrigin + new Vector2(10, yOffset), text, HorizontalAlignment.Left, -1, 8, slot.IsEmpty ? Colors.Gray : Colors.White);
                 yOffset += 12;
             }
+        }
+
+        // Side-by-Side Storage Cargo UI Overlay
+        if (_showStorageUI && _currentStorageCoords.HasValue)
+        {
+            var storageInv = _shipManager.GetStorageInventory(_currentStorageCoords.Value);
+
+            // Left Box: Player Inventory
+            Vector2 pOrigin = new Vector2(-130, -90);
+            DrawRect(new Rect2(pOrigin, new Vector2(120, 100)), new Color(0.05f, 0.08f, 0.12f, 0.9f), filled: true);
+            DrawRect(new Rect2(pOrigin, new Vector2(120, 100)), Colors.LawnGreen, filled: false, width: 1.5f);
+            DrawString(ThemeDB.FallbackFont, pOrigin + new Vector2(8, 14), "PLAYER INVENTORY", HorizontalAlignment.Left, -1, 8, Colors.LawnGreen);
+
+            int py = 28;
+            for (int i = 0; i < Inventory.SlotCount && i < 5; i++)
+            {
+                var slot = Inventory.GetSlot(i);
+                string text = slot.IsEmpty ? $"{i + 1}: [Empty]" : $"{i + 1}: {slot.Item} x{slot.Quantity}";
+                DrawString(ThemeDB.FallbackFont, pOrigin + new Vector2(8, py), text, HorizontalAlignment.Left, -1, 8, slot.IsEmpty ? Colors.Gray : Colors.White);
+                py += 13;
+            }
+
+            // Right Box: Ship Storage Container
+            Vector2 sOrigin = new Vector2(10, -90);
+            DrawRect(new Rect2(sOrigin, new Vector2(120, 100)), new Color(0.05f, 0.08f, 0.12f, 0.9f), filled: true);
+            DrawRect(new Rect2(sOrigin, new Vector2(120, 100)), Colors.SpringGreen, filled: false, width: 1.5f);
+            DrawString(ThemeDB.FallbackFont, sOrigin + new Vector2(8, 14), "SHIP STORAGE", HorizontalAlignment.Left, -1, 8, Colors.SpringGreen);
+
+            int sy = 28;
+            for (int i = 0; i < storageInv.SlotCount && i < 5; i++)
+            {
+                var slot = storageInv.GetSlot(i);
+                string text = slot.IsEmpty ? $"[Empty]" : $"{slot.Item} x{slot.Quantity}";
+                DrawString(ThemeDB.FallbackFont, sOrigin + new Vector2(8, sy), text, HorizontalAlignment.Left, -1, 8, slot.IsEmpty ? Colors.Gray : Colors.White);
+                sy += 13;
+            }
+
+            // Transfer Prompt
+            DrawString(ThemeDB.FallbackFont, new Vector2(-60, 20), "[X] DEPOSIT ALL ORE", HorizontalAlignment.Left, -1, 9, Colors.Yellow);
         }
     }
 }

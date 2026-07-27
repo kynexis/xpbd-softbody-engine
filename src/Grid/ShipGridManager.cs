@@ -25,6 +25,7 @@ public partial class ShipGridManager : Node2D
     private PlayerController _player = null!;
 
     private readonly Dictionary<ushort, Vector2I> _tileAtlasMap = new();
+    private readonly Dictionary<Vector2I, Inventory> _storageInventories = new();
     private readonly List<Creature> _creatures = new();
     private readonly SpatialGrid _spatialGrid = new SpatialGrid(24);
 
@@ -400,6 +401,19 @@ public partial class ShipGridManager : Node2D
             _flightCamera.Position = new Vector2(GridWidth * TileSize * 0.5f, GridHeight * TileSize * 0.5f);
             Engine.TimeScale = 1f;
         }
+    }
+    
+    /// <summary>
+    /// Returns or creates the Inventory instance for a specific StorageContainer tile coordinate.
+    /// </summary>
+    public Inventory GetStorageInventory(Vector2I coords)
+    {
+        if (!_storageInventories.TryGetValue(coords, out var inventory))
+        {
+            inventory = new Inventory(16); // Storage Container has 16 slots
+            _storageInventories[coords] = inventory;
+        }
+        return inventory;
     }
 
     public override void _Input(InputEvent @event)
