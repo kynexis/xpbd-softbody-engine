@@ -113,7 +113,9 @@ public partial class PlayerController : Node2D
         bool onShipTile = IsWithinGrid(gx, gy);
         GridTile currentTile = onShipTile ? _shipManager.Grid.GetTile(gx, gy) : GridTile.Empty;
 
-        IsInVacuum = IsEVA || !onShipTile || currentTile.IsEmpty || !currentTile.IsWalkable;
+        // In vacuum if floating in space (IsEVA), on an empty tile, OR if ship Life Support is offline!
+        bool lifeSupportFailed = !_shipManager.IsLifeSupportActive;
+        IsInVacuum = IsEVA || !onShipTile || currentTile.IsEmpty || !currentTile.IsWalkable || lifeSupportFailed;
 
         if (IsInVacuum)
         {
@@ -375,20 +377,33 @@ public partial class PlayerController : Node2D
             }
         }
 
-        // HUD Status Bars
+        // HUD Status Bars (Health, Oxygen, Ship Power)
         Vector2 hudPos = new Vector2(-120, -110);
-        DrawRect(new Rect2(hudPos, new Vector2(80, 8)), new Color(0.2f, 0.05f, 0.05f, 0.8f), filled: true);
-        DrawRect(new Rect2(hudPos, new Vector2(80 * (Health / MaxHealth), 8)), Colors.Crimson, filled: true);
-        DrawRect(new Rect2(hudPos, new Vector2(80, 8)), Colors.DarkRed, filled: false, width: 1f);
-        DrawString(ThemeDB.FallbackFont, hudPos + new Vector2(85, 7), $"HP {(int)Health}", HorizontalAlignment.Left, -1, 8, Colors.White);
+        
+        // HP Bar
+        DrawRect(new Rect2(hudPos, new Vector2(80, 7)), new Color(0.2f, 0.05f, 0.05f, 0.8f), filled: true);
+        DrawRect(new Rect2(hudPos, new Vector2(80 * (Health / MaxHealth), 7)), Colors.Crimson, filled: true);
+        DrawRect(new Rect2(hudPos, new Vector2(80, 7)), Colors.DarkRed, filled: false, width: 1f);
+        DrawString(ThemeDB.FallbackFont, hudPos + new Vector2(85, 6), $"HP {(int)Health}", HorizontalAlignment.Left, -1, 8, Colors.White);
 
-        Vector2 o2Pos = hudPos + new Vector2(0, 12);
+        // O2 Bar
+        Vector2 o2Pos = hudPos + new Vector2(0, 10);
         Color o2Color = IsInVacuum ? Colors.OrangeRed : Colors.Cyan;
-        DrawRect(new Rect2(o2Pos, new Vector2(80, 8)), new Color(0.05f, 0.15f, 0.2f, 0.8f), filled: true);
-        DrawRect(new Rect2(o2Pos, new Vector2(80 * (Oxygen / MaxOxygen), 8)), o2Color, filled: true);
-        DrawRect(new Rect2(o2Pos, new Vector2(80, 8)), Colors.DarkCyan, filled: false, width: 1f);
-        string modeLabel = IsEVA ? "O2 [EVA VACUUM]" : (IsInVacuum ? "O2 [VACUUM]" : "O2 [INTACT]");
-        DrawString(ThemeDB.FallbackFont, o2Pos + new Vector2(85, 7), modeLabel, HorizontalAlignment.Left, -1, 8, o2Color);
+        DrawRect(new Rect2(o2Pos, new Vector2(80, 7)), new Color(0.05f, 0.15f, 0.2f, 0.8f), filled: true);
+        DrawRect(new Rect2(o2Pos, new Vector2(80 * (Oxygen / MaxOxygen), 7)), o2Color, filled: true);
+        DrawRect(new Rect2(o2Pos, new Vector2(80, 7)), Colors.DarkCyan, filled: false, width: 1f);
+        
+        string modeLabel = IsEVA ? "O2 [EVA VACUUM]" : (!_shipManager.IsLifeSupportActive ? "O2 [NO POWER/LS]" : "O2 [INTACT]");
+        DrawString(ThemeDB.FallbackFont, o2Pos + new Vector2(85, 6), modeLabel, HorizontalAlignment.Left, -1, 8, o2Color);
+
+        // Ship Power Bar
+        Vector2 pwrPos = o2Pos + new Vector2(0, 10);
+        float pwrRatio = _shipManager.MaxPowerCapacity > 0 ? _shipManager.StoredPower / _shipManager.MaxPowerCapacity : 0f;
+        Color pwrColor = _shipManager.StoredPower > 10f ? Colors.Gold : Colors.Red;
+        DrawRect(new Rect2(pwrPos, new Vector2(80, 7)), new Color(0.15f, 0.15f, 0.05f, 0.8f), filled: true);
+        DrawRect(new Rect2(pwrPos, new Vector2(80 * pwrRatio, 7)), pwrColor, filled: true);
+        DrawRect(new Rect2(pwrPos, new Vector2(80, 7)), Colors.DarkGoldenrod, filled: false, width: 1f);
+        DrawString(ThemeDB.FallbackFont, pwrPos + new Vector2(85, 6), $"PWR {(int)_shipManager.StoredPower}/{(int)_shipManager.MaxPowerCapacity}", HorizontalAlignment.Left, -1, 8, pwrColor);
 
         // Tab Inventory Overlay
         if (_showInventoryUI && !_showStorageUI)

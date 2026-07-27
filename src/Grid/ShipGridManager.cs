@@ -35,6 +35,11 @@ public partial class ShipGridManager : Node2D
     private ShipBlueprintEditor _editor = null!;
     private bool _isBuildMode = false;
     
+    // Power Grid State
+    public float StoredPower { get; set; } = 120f;
+    public float MaxPowerCapacity { get; private set; } = 200f;
+    public bool IsLifeSupportActive { get; private set; } = true;
+    
     // Performance Profiling
     private System.Diagnostics.Stopwatch _profStopwatch = new System.Diagnostics.Stopwatch();
     private float _profTimer = 0f;
@@ -202,27 +207,35 @@ public partial class ShipGridManager : Node2D
             }
         }
 
+        // Hardware Layout: Cockpit, Generators, Battery, Life Support & Storage
         Grid.SetTile(halfW, halfH, GridTile.CreatePilotSeat());
         Grid.SetTile(halfW - 1, halfH, GridTile.CreateGenerator());
         Grid.SetTile(halfW + 1, halfH, GridTile.CreateGenerator());
+        Grid.SetTile(halfW - 1, halfH + 1, GridTile.CreateBattery());     // Green Battery
+        Grid.SetTile(halfW + 1, halfH + 1, GridTile.CreateLifeSupport()); // Blue Life Support
         Grid.SetTile(halfW, halfH + 2, GridTile.CreateStorage());
 
+        // Airlock Doors on Top & Bottom Hull
         Grid.SetTile(halfW, 0, GridTile.CreateAirlock());
         Grid.SetTile(halfW, GridHeight - 1, GridTile.CreateAirlock());
 
+        // Rear Thrusters
         Grid.SetTile(halfW - 2, GridHeight - 1, GridTile.CreateThrusterMain());
         Grid.SetTile(halfW - 1, GridHeight - 1, GridTile.CreateThrusterMain());
         Grid.SetTile(halfW + 1, GridHeight - 1, GridTile.CreateThrusterMain());
         Grid.SetTile(halfW + 2, GridHeight - 1, GridTile.CreateThrusterMain());
 
+        // Reverse Thrusters
         Grid.SetTile(halfW - 1, 0, GridTile.CreateThrusterReverse());
         Grid.SetTile(halfW + 1, 0, GridTile.CreateThrusterReverse());
 
+        // Strafe Thrusters
         Grid.SetTile(0, halfH, GridTile.CreateThrusterStrafe());
         Grid.SetTile(0, halfH + 1, GridTile.CreateThrusterStrafe());
         Grid.SetTile(GridWidth - 1, halfH, GridTile.CreateThrusterStrafe());
         Grid.SetTile(GridWidth - 1, halfH + 1, GridTile.CreateThrusterStrafe());
 
+        // Corner RCS Turning
         Grid.SetTile(0, 0, GridTile.CreateRCS());
         Grid.SetTile(GridWidth - 1, 0, GridTile.CreateRCS());
         Grid.SetTile(0, GridHeight - 1, GridTile.CreateRCS());
@@ -415,6 +428,45 @@ public partial class ShipGridManager : Node2D
         }
         return inventory;
     }
+    
+    private void UpdatePowerGridSimulation(float delta)
+    {
+        int generatorCount = 0;
+        int batteryCount = 0;
+        int lifeSupportCount = 0;
+
+        for (int y = 0; y < GridHeight; y++)
+        {
+            for (int x = 0; x < GridWidth; x++)
+            {
+                var tile = Grid.GetTile(x, y);
+                if (tile.IsEmpty || !tile.IsIntact) continue;
+
+                if (tile.TileTypeId == 3) generatorCount++;
+                if (tile.TileTypeId == 13) batteryCount++;
+                if (tile.TileTypeId == 14) lifeSupportCount++;
+            }
+        }
+
+        // Power Capacity = 20 Base + 100 per Battery Tile
+        MaxPowerCapacity = 20f + (batteryCount * 100f);
+
+        // Power Generation & Consumption Rates
+        float powerGen = generatorCount * 15f;
+        float powerDraw = lifeSupportCount * 6f;
+
+        // Check if thrusters are actively firing
+        if (_player != null && _player.IsPiloting && (Input.IsKeyPressed(Key.W) || Input.IsKeyPressed(Key.S) || Input.IsKeyPressed(Key.A) || Input.IsKeyPressed(Key.D)))
+        {
+            powerDraw += 12f;
+        }
+
+        float netPowerChange = powerGen - powerDraw;
+        StoredPower = Mathf.Clamp(StoredPower + netPowerChange * delta, 0f, MaxPowerCapacity);
+
+        // Life support is active ONLY if stored power > 0 AND at least 1 intact LifeSupport tile exists!
+        IsLifeSupportActive = StoredPower > 0f && lifeSupportCount > 0;
+    }
 
     public override void _Input(InputEvent @event)
     {
@@ -504,6 +556,7 @@ public partial class ShipGridManager : Node2D
     {
         if (!_isBuildMode)
         {
+            UpdatePowerGridSimulation((float)delta);
             SyncVisuals();
         }
     }

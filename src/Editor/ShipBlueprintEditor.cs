@@ -95,17 +95,17 @@ public partial class ShipBlueprintEditor : Node2D
             new Color(0.1f, 0.8f, 0.8f),        // 9: Pilot Seat
             new Color(0.45f, 0.38f, 0.3f),      // 10: Rock
             new Color(0.95f, 0.75f, 0.1f),      // 11: Ore
-            new Color(0.1f, 0.7f, 0.3f),        // 12: Storage
-            new Color(0.2f, 0.2f, 0.2f),        // 13: Battery
-            new Color(0.2f, 0.2f, 0.2f),        // 14: Life Support
-            new Color(0.9f, 0.1f, 0.8f),        // 15: Airlock
+            new Color(0.1f, 0.7f, 0.3f),        // 12: Storage Container (Teal/Emerald)
+            new Color(0.2f, 0.8f, 0.2f),        // 13: Battery (Bright Green)
+            new Color(0.2f, 0.4f, 0.8f),        // 14: Life Support (Royal Blue)
+            new Color(0.9f, 0.1f, 0.8f),        // 15: Airlock Door (Bright Magenta)
         };
 
         for (int i = 0; i < cols; i++)
         {
             for (int y = 0; y < tileSize; y++)
-                for (int x = 0; x < tileSize; x++)
-                    image.SetPixel(i * tileSize + x, y, colors[i]);
+            for (int x = 0; x < tileSize; x++)
+                image.SetPixel(i * tileSize + x, y, colors[i]);
         }
 
         return ImageTexture.CreateFromImage(image);
@@ -203,6 +203,7 @@ public partial class ShipBlueprintEditor : Node2D
         AddTileButton("Strafe Thruster", 7);
         AddTileButton("RCS Steering", 8);
         AddTileButton("Generator", 3);
+        AddTileButton("Battery (Capacity)", 13);
     }
 
     private void ShowCategoryInterior()
@@ -210,6 +211,7 @@ public partial class ShipBlueprintEditor : Node2D
         ClearPaletteButtons();
         AddTileButton("Pilot Seat", 9);
         AddTileButton("Storage Container", 12);
+        AddTileButton("Life Support", 14);
         AddTileButton("Vent", 4);
     }
 
@@ -312,6 +314,8 @@ public partial class ShipBlueprintEditor : Node2D
             8 => GridTile.CreateRCS(),
             9 => GridTile.CreatePilotSeat(),
             12 => GridTile.CreateStorage(),
+            13 => GridTile.CreateBattery(),
+            14 => GridTile.CreateLifeSupport(),
             15 => GridTile.CreateAirlock(),
             _ => GridTile.Empty
         };
