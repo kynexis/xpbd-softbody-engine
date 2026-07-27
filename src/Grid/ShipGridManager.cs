@@ -26,7 +26,7 @@ public partial class ShipGridManager : Node2D
 
     private readonly Dictionary<ushort, Vector2I> _tileAtlasMap = new();
     private readonly List<Creature> _creatures = new();
-    private SpatialGrid _spatialGrid = new SpatialGrid(32);
+    private readonly SpatialGrid _spatialGrid = new SpatialGrid(32);
 
     private bool _showSDFDebug = false;
     private PhysicsCell? _draggedCell = null;
@@ -127,7 +127,6 @@ public partial class ShipGridManager : Node2D
         _rigidBody.AddChild(_tileMap);
     }
 
-
     private ImageTexture CreatePlaceholderTexture()
     {
         int tileSize = (int)TileSize;
@@ -191,33 +190,27 @@ public partial class ShipGridManager : Node2D
             }
         }
 
-        // Generators, Storage & Pilot Chair
         Grid.SetTile(halfW, halfH, GridTile.CreatePilotSeat());
         Grid.SetTile(halfW - 1, halfH, GridTile.CreateGenerator());
         Grid.SetTile(halfW + 1, halfH, GridTile.CreateGenerator());
-        Grid.SetTile(halfW, halfH + 2, GridTile.CreateStorage()); // Storage Container
+        Grid.SetTile(halfW, halfH + 2, GridTile.CreateStorage());
 
-        // AIRLOCK DOORS on Top and Bottom Hull!
         Grid.SetTile(halfW, 0, GridTile.CreateAirlock());
         Grid.SetTile(halfW, GridHeight - 1, GridTile.CreateAirlock());
 
-        // Rear Main Thrusters
         Grid.SetTile(halfW - 2, GridHeight - 1, GridTile.CreateThrusterMain());
         Grid.SetTile(halfW - 1, GridHeight - 1, GridTile.CreateThrusterMain());
         Grid.SetTile(halfW + 1, GridHeight - 1, GridTile.CreateThrusterMain());
         Grid.SetTile(halfW + 2, GridHeight - 1, GridTile.CreateThrusterMain());
 
-        // Front Reverse Thrusters
         Grid.SetTile(halfW - 1, 0, GridTile.CreateThrusterReverse());
         Grid.SetTile(halfW + 1, 0, GridTile.CreateThrusterReverse());
 
-        // Side Strafe Thrusters
         Grid.SetTile(0, halfH, GridTile.CreateThrusterStrafe());
         Grid.SetTile(0, halfH + 1, GridTile.CreateThrusterStrafe());
         Grid.SetTile(GridWidth - 1, halfH, GridTile.CreateThrusterStrafe());
         Grid.SetTile(GridWidth - 1, halfH + 1, GridTile.CreateThrusterStrafe());
 
-        // Corner RCS Turning Thrusters
         Grid.SetTile(0, 0, GridTile.CreateRCS());
         Grid.SetTile(GridWidth - 1, 0, GridTile.CreateRCS());
         Grid.SetTile(0, GridHeight - 1, GridTile.CreateRCS());
@@ -277,11 +270,15 @@ public partial class ShipGridManager : Node2D
 
         if (_creatures.Count > 0)
         {
+            // Zero-allocation grid reset and registration
             _spatialGrid.Clear();
-            foreach (var creature in _creatures)
+            for (int c = 0; c < _creatures.Count; c++)
             {
-                foreach (var cell in creature.Cells)
-                    _spatialGrid.RegisterCell(cell);
+                var creatureCells = _creatures[c].Cells;
+                for (int i = 0; i < creatureCells.Count; i++)
+                {
+                    _spatialGrid.RegisterCell(creatureCells[i]);
+                }
             }
 
             int substeps = 4;
@@ -289,22 +286,37 @@ public partial class ShipGridManager : Node2D
 
             for (int s = 0; s < substeps; s++)
             {
-                foreach (var creature in _creatures)
+                for (int c = 0; c < _creatures.Count; c++)
                 {
+                    var creature = _creatures[c];
                     if (creature.Cells.Count == 0) continue;
 
                     Vector2 centerOfMass = creature.GetCenterOfMass();
 
+                    // Apply distance springs (includes cross-bracing unbend springs)
                     creature.forceManager.ApplyRadialSpringForces(creature);
-                    creature.forceManager.ApplyAngularSpringForces(creature);
+                    
+                    // Collision forces now skip intra-creature cell pairs
                     creature.forceManager.ApplyCollisionForces(creature);
+                    
+                    // Fast SDF ship wall collision
                     creature.forceManager.ApplyEnvironmentalForces(creature, SDF, TileSize);
                     creature.forceManager.ApplyGlobalAngularDrag(creature, centerOfMass);
 
                     if (_draggedCell != null)
                     {
                         Vector2 localMouse = _tileMap.ToLocal(GetGlobalMousePosition());
-                        Vector2 dragForce = (localMouse - _draggedCell.Position) * 50f;
+                        Vector2 dragVector = localMouse - _draggedCell.Position;
+    
+                        // Cap the maximum drag force so the cell moves smoothly without yanking the universe
+                        float maxDragForce = 800f; 
+                        Vector2 dragForce = dragVector * 30f;
+    
+                        if (dragForce.LengthSquared() > maxDragForce * maxDragForce)
+                        {
+                            dragForce = dragForce.Normalized() * maxDragForce;
+                        }
+    
                         _draggedCell.ApplyForce(dragForce);
                     }
 
@@ -313,8 +325,9 @@ public partial class ShipGridManager : Node2D
                 }
             }
 
-            foreach (var creature in _creatures)
+            for (int c = 0; c < _creatures.Count; c++)
             {
+                var creature = _creatures[c];
                 creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
                 creature.UpdateCellOrientations();
                 creature.QueueRedraw();
@@ -352,7 +365,6 @@ public partial class ShipGridManager : Node2D
         {
             if (keyEvent.Keycode == Key.B)
             {
-                // Bug 2 Fix: Do NOT allow entering Build Mode if player is space-walking outside (EVA)!
                 if (_player != null && _player.IsEVA)
                 {
                     return;
@@ -364,7 +376,6 @@ public partial class ShipGridManager : Node2D
             }
         }
 
-        // Forward Mouse Wheel zoom to camera when in build mode
         if (_isBuildMode && @event is InputEventMouseButton wheelEvent && wheelEvent.Pressed)
         {
             if (wheelEvent.ButtonIndex == MouseButton.WheelUp)
@@ -406,10 +417,12 @@ public partial class ShipGridManager : Node2D
 
             if (mouseBtn.Pressed && mouseBtn.ButtonIndex == MouseButton.Left)
             {
-                foreach (var creature in _creatures)
+                for (int c = 0; c < _creatures.Count; c++)
                 {
-                    foreach (var cell in creature.Cells)
+                    var cells = _creatures[c].Cells;
+                    for (int i = 0; i < cells.Count; i++)
                     {
+                        var cell = cells[i];
                         if (cell.Position.DistanceTo(localMouse) < cell.Radius * 2f)
                         {
                             _draggedCell = cell;

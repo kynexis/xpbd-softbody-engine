@@ -8,7 +8,6 @@
     <Content Include="assets\shaders\editor.gdshader.uid" />
     <Content Include="assets\shaders\voltage_glow.gdshader" />
     <Content Include="assets\shaders\voltage_glow.gdshader.uid" />
-    <Content Include="src\Physics\AngularSpring.cs.uid" />
     <Content Include="src\Physics\CellData.cs.uid" />
     <Content Include="src\Physics\CellProperties.cs.uid" />
     <Content Include="src\Physics\Creature.cs.uid" />

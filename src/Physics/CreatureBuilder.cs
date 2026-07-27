@@ -5,9 +5,6 @@ namespace SpaceSurvival.Physics;
 
 public static class CreatureBuilder
 {
-    /// <summary>
-    /// Generates a default 7-cell Hex Star blueprint (1 Heart center + 6 Basic outer cells).
-    /// </summary>
     public static Dictionary<Vector2I, CellData> CreateDefaultBlueprint()
     {
         var blueprint = new Dictionary<Vector2I, CellData>();
@@ -29,10 +26,6 @@ public static class CreatureBuilder
         return blueprint;
     }
 
-    /// <summary>
-    /// Constructs a fully-formed Creature from a blueprint dictionary.
-    /// Automatically calculates center of mass, radial springs, and CCW angular springs.
-    /// </summary>
     public static void BuildCreatureFromData(Creature creature, Dictionary<Vector2I, CellData> data)
     {
         if (data == null || data.Count == 0) return;
@@ -70,8 +63,8 @@ public static class CreatureBuilder
             cell.OldPosition = cell.Position;
         }
 
-        // --- Part 2: Build Radial Springs ---
-        var processedPairs = new HashSet<string>();
+        // --- Part 2: Build Primary 1st-Neighbor Springs (Hex Distance 1) ---
+        var processedPairs = new HashSet<long>();
 
         foreach (CellData cellDataA in data.Values)
         {
@@ -90,15 +83,13 @@ public static class CreatureBuilder
             {
                 if (physicsCells.TryGetValue(posB, out PhysicsCell cellB))
                 {
-                    string pairKey = (cellA.ID < cellB.ID) ? $"{cellA.ID}-{cellB.ID}" : $"{cellB.ID}-{cellA.ID}";
+                    long pairKey = GetPairKey(cellA.ID, cellB.ID);
                     if (processedPairs.Contains(pairKey)) continue;
 
                     CellTypeProperties propsB = CellProperties.Properties[cellB.Type];
 
-                    bool canConnect = connectionCounts[cellA.ID] < propsA.Max_connections &&
-                                      connectionCounts[cellB.ID] < propsB.Max_connections;
-
-                    if (canConnect)
+                    if (connectionCounts[cellA.ID] < propsA.Max_connections &&
+                        connectionCounts[cellB.ID] < propsB.Max_connections)
                     {
                         creature.AddSpring(cellA, cellB, creature);
                         connectionCounts[cellA.ID]++;
@@ -109,71 +100,45 @@ public static class CreatureBuilder
             }
         }
 
-        // --- Part 3: Build Angular Springs (Enforce CCW Winding) ---
-        var processedTriplets = new HashSet<string>();
-        Vector2I[] hexNeighborDirections = new Vector2I[]
+        // --- Part 3: Build 2nd-Neighbor Cross-Bracing Springs (Replaces Trigonometric Angular Springs) ---
+        // Connecting cells across 2 hex hops provides full shear/bending resistance using 100% distance math!
+        foreach (CellData cellA_Data in data.Values)
         {
-            new Vector2I(1, 0),  new Vector2I(1, -1),  new Vector2I(0, -1),
-            new Vector2I(-1, 0), new Vector2I(-1, 1),  new Vector2I(0, 1)
-        };
+            PhysicsCell cellA = physicsCells[cellA_Data.HexPosition];
 
-        foreach (var cellB_Data in data.Values)
-        {
-            PhysicsCell cellB = physicsCells[cellB_Data.HexPosition]; // Pivot
-
-            for (int i = 0; i < 6; i++)
+            foreach (CellData cellB_Data in data.Values)
             {
-                for (int j = i + 1; j < 6; j++)
+                PhysicsCell cellB = physicsCells[cellB_Data.HexPosition];
+                if (cellA.ID >= cellB.ID) continue;
+
+                Vector2I diff = cellA_Data.HexPosition - cellB_Data.HexPosition;
+                int hexDist = (Mathf.Abs(diff.X) + Mathf.Abs(diff.Y) + Mathf.Abs(diff.X + diff.Y)) / 2;
+
+                // Hex distance 2 = 2nd-degree neighbor across a central pivot cell
+                if (hexDist == 2)
                 {
-                    Vector2I posA_hex_initial = cellB_Data.HexPosition + hexNeighborDirections[i];
-                    Vector2I posC_hex_initial = cellB_Data.HexPosition + hexNeighborDirections[j];
+                    long pairKey = GetPairKey(cellA.ID, cellB.ID);
+                    if (processedPairs.Contains(pairKey)) continue;
 
-                    if (physicsCells.TryGetValue(posA_hex_initial, out PhysicsCell cellA_initial) &&
-                        physicsCells.TryGetValue(posC_hex_initial, out PhysicsCell cellC_initial))
-                    {
-                        Vector2I diff = posA_hex_initial - posC_hex_initial;
-                        float hexDistance = (Mathf.Abs(diff.X) + Mathf.Abs(diff.Y) + Mathf.Abs(diff.X + diff.Y)) / 2.0f;
+                    float unbendA = cellA.Properties.Unbend;
+                    float unbendB = cellB.Properties.Unbend;
+                    float averageUnbend = (unbendA + unbendB) / 2.0f;
+                    float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * 2.0f;
 
-                        if (hexDistance == 1)
-                        {
-                            PhysicsCell cellA = cellA_initial;
-                            PhysicsCell cellC = cellC_initial;
+                    float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellB.LocalBlueprintPosition);
 
-                            // Winding order check via integer cross-product
-                            Vector2I vBA_hex = cellA.HexPosition - cellB.HexPosition;
-                            Vector2I vBC_hex = cellC.HexPosition - cellB.HexPosition;
-
-                            if ((vBA_hex.X * vBC_hex.Y - vBA_hex.Y * vBC_hex.X) < 0)
-                            {
-                                var temp = cellA;
-                                cellA = cellC;
-                                cellC = temp;
-                            }
-
-                            var ids = new List<int> { cellA.ID, cellB.ID, cellC.ID };
-                            ids.Sort();
-                            string key = $"{ids[0]}-{ids[1]}-{ids[2]}";
-
-                            if (!processedTriplets.Contains(key))
-                            {
-                                float unbendA = cellA.Properties.Unbend;
-                                float unbendB = cellB.Properties.Unbend;
-                                float unbendC = cellC.Properties.Unbend;
-
-                                float averageUnbend = (unbendA + unbendB + unbendC) / 3.0f;
-                                float effectiveUnbend = averageUnbend * creature.GlobalUnbendMultiplier;
-
-                                Vector2 vBA_final = cellA.LocalBlueprintPosition - cellB.LocalBlueprintPosition;
-                                Vector2 vBC_final = cellC.LocalBlueprintPosition - cellB.LocalBlueprintPosition;
-                                float restingAngle = Mathf.Atan2(vBA_final.Cross(vBC_final), vBA_final.Dot(vBC_final));
-
-                                creature.AddAngularSpring(cellA, cellB, cellC, effectiveUnbend, restingAngle);
-                                processedTriplets.Add(key);
-                            }
-                        }
-                    }
+                    // Add as a distance spring! Zero Atan2/Rotated overhead.
+                    creature.AddSpring(cellA, cellB, restingLength, effectiveStiffness);
+                    processedPairs.Add(pairKey);
                 }
             }
         }
+    }
+
+    private static long GetPairKey(int idA, int idB)
+    {
+        int id1 = (idA < idB) ? idA : idB;
+        int id2 = (idA < idB) ? idB : idA;
+        return (long)id1 << 32 | (long)id2;
     }
 }
