@@ -21,6 +21,8 @@ public class PhysicsCell
 	public Vector2 Orientation { get; set; } = Vector2.Right; // Default to (1, 0)
 	public Vector2 CurlVector { get; set; } = Vector2.Zero;
 	
+	public bool IsSurfaceCell { get; set; } = false; // Flag for surface boundary cells
+	
 	// --- Internal Characteristics (Variables) ---
 	// Biomass System
 	public float Health { get; set; } = 1.0f; // Potential (0.0 to 1.0)

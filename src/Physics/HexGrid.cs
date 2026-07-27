@@ -8,7 +8,8 @@ namespace SpaceSurvival.Physics;
 /// </summary>
 public static class HexGrid
 {
-    public static readonly float HexSize = 12f; // Scaled for physics cell radius (~6f)
+    // Scaled for cell radius 2.0f (Neighbor distance = 4.0f -> 4.0 / sqrt(3) ≈ 2.3094f)
+    public static readonly float HexSize = 2.309401f;
 
     private static readonly double SQRT3 = Math.Sqrt(3.0);
 

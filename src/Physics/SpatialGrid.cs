@@ -1,12 +1,17 @@
 using Godot;
+using System;
 using System.Collections.Generic;
 
 public class SpatialGrid
 {
     private readonly Dictionary<int, List<PhysicsCell>> grid = new();
     private readonly List<List<PhysicsCell>> listPool = new();
-    private readonly List<PhysicsCell> queryResultCache = new(256);
     private readonly int cellSize;
+
+    // Thread-Local Cache: Every CPU worker thread gets its own private query list!
+    // This prevents Parallel.For threads from stepping on each other's cache.
+    [ThreadStatic]
+    private static List<PhysicsCell>? threadLocalQueryCache;
 
     public SpatialGrid(int size)
     {
@@ -26,7 +31,6 @@ public class SpatialGrid
 
         if (!grid.TryGetValue(key, out var cellList))
         {
-            // Reuse a list from the pool to avoid heap allocations
             if (listPool.Count > 0)
             {
                 int lastIdx = listPool.Count - 1;
@@ -44,11 +48,14 @@ public class SpatialGrid
     }
 
     /// <summary>
-    /// Zero-allocation query method. Returns a pooled reference list.
+    /// Thread-safe, zero-allocation spatial query.
     /// </summary>
     public List<PhysicsCell> GetNearbyCells(PhysicsCell cell)
     {
-        queryResultCache.Clear();
+        // Lazily initialize a thread-private list for whichever CPU core is running this query
+        threadLocalQueryCache ??= new List<PhysicsCell>(256);
+        threadLocalQueryCache.Clear();
+
         int gridX = (int)(cell.Position.X / cellSize);
         int gridY = (int)(cell.Position.Y / cellSize);
 
@@ -59,11 +66,11 @@ public class SpatialGrid
                 int key = GetHash(x, y);
                 if (grid.TryGetValue(key, out var cellList))
                 {
-                    queryResultCache.AddRange(cellList);
+                    threadLocalQueryCache.AddRange(cellList);
                 }
             }
         }
-        return queryResultCache;
+        return threadLocalQueryCache;
     }
 
     public void Clear()

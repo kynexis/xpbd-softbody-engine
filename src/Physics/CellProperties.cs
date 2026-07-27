@@ -75,7 +75,7 @@ public static class CellProperties
 				// The most basic structural cell. All Cells should be designed around this as a base. 
 				// Think of it as a control and every other cell as modifiers that balance around it.
 				// Mechanical
-				Mass = 1.0f, Radius = 8.0f, Stiffness = 600.0f,
+				Mass = 1.0f, Radius = 2.0f, Stiffness = 600.0f,
 				DrawColor = new Color(0.5f, 0.7f, 1.0f),
 				SwimSpeed = 100.0f, TurnSpeed = 1f, DragParallel = 200.0f, DragPerpendicular = 100.0f,
 				Friction = 0.2f, Unbend = 200.0f, Max_connections = 6, Range = 1,
@@ -89,7 +89,7 @@ public static class CellProperties
 		{
 			CellType.Heart, new CellTypeProperties {
 				// Mechanical
-				Mass = 1.2f, Radius = 8.0f, Stiffness = 1000.0f,
+				Mass = 1.2f, Radius = 2.0f, Stiffness = 1000.0f,
 				DrawColor = new Color(1.0f, 0.4f, 0.4f),
 				SwimSpeed = 150.0f, TurnSpeed = 2.0f, DragParallel = 0.01f, DragPerpendicular = 0.1f,
 				Friction = 0.2f, Unbend = 600.0f, Max_connections = 6, Range = 1,

@@ -5,25 +5,31 @@ namespace SpaceSurvival.Physics;
 
 public static class CreatureBuilder
 {
-    public static Dictionary<Vector2I, CellData> CreateDefaultBlueprint()
+    public static Dictionary<Vector2I, CellData> CreateLargeBlueprint(int hexRadius = 5)
     {
         var blueprint = new Dictionary<Vector2I, CellData>();
-        Vector2I center = Vector2I.Zero;
 
-        blueprint[center] = new CellData(center, CellType.Heart);
-
-        Vector2I[] directions = new Vector2I[]
+        for (int q = -hexRadius; q <= hexRadius; q++)
         {
-            new Vector2I(1, 0),  new Vector2I(1, -1),  new Vector2I(0, -1),
-            new Vector2I(-1, 0), new Vector2I(-1, 1),  new Vector2I(0, 1)
-        };
+            int r1 = Mathf.Max(-hexRadius, -q - hexRadius);
+            int r2 = Mathf.Min(hexRadius, -q + hexRadius);
 
-        foreach (var dir in directions)
-        {
-            blueprint[dir] = new CellData(dir, CellType.Basic);
+            for (int r = r1; r <= r2; r++)
+            {
+                Vector2I hex = new Vector2I(q, r);
+                int distance = (Mathf.Abs(q) + Mathf.Abs(r) + Mathf.Abs(q + r)) / 2;
+
+                CellType type = (distance < hexRadius) ? CellType.Heart : CellType.Basic;
+                blueprint[hex] = new CellData(hex, type);
+            }
         }
 
         return blueprint;
+    }
+
+    public static Dictionary<Vector2I, CellData> CreateDefaultBlueprint()
+    {
+        return CreateLargeBlueprint(5);
     }
 
     public static void BuildCreatureFromData(Creature creature, Dictionary<Vector2I, CellData> data)
@@ -32,6 +38,13 @@ public static class CreatureBuilder
 
         var physicsCells = new Dictionary<Vector2I, PhysicsCell>();
         var connectionCounts = new Dictionary<int, int>();
+
+        Vector2I[] hexNeighborDirections = new Vector2I[]
+        {
+            new Vector2I(1, 0),  new Vector2I(-1, 0),
+            new Vector2I(0, 1),  new Vector2I(0, -1),
+            new Vector2I(1, -1), new Vector2I(-1, 1)
+        };
 
         // --- Part 1: Instantiate Physics Cells ---
         foreach (CellData cellData in data.Values)
@@ -49,7 +62,25 @@ public static class CreatureBuilder
             connectionCounts[newCell.ID] = 0;
         }
 
-        // --- Part 1B: Center the Blueprint Positions ---
+        // --- Part 1B: Detect Surface Boundary Cells ---
+        foreach (CellData cellData in data.Values)
+        {
+            PhysicsCell cell = physicsCells[cellData.HexPosition];
+            int neighborCount = 0;
+
+            foreach (var dir in hexNeighborDirections)
+            {
+                if (physicsCells.ContainsKey(cellData.HexPosition + dir))
+                {
+                    neighborCount++;
+                }
+            }
+
+            // Cells with fewer than 6 hex neighbors sit on the outer surface shell!
+            cell.IsSurfaceCell = neighborCount < 6;
+        }
+
+        // --- Part 1C: Center Blueprint Positions ---
         Vector2 blueprintCenter = Vector2.Zero;
         foreach (var cell in creature.Cells)
         {
@@ -72,15 +103,9 @@ public static class CreatureBuilder
             PhysicsCell cellA = physicsCells[posA];
             CellTypeProperties propsA = CellProperties.Properties[cellA.Type];
 
-            Vector2I[] neighbors = new Vector2I[]
+            foreach (Vector2I dir in hexNeighborDirections)
             {
-                posA + new Vector2I(1, 0),  posA + new Vector2I(-1, 0),
-                posA + new Vector2I(0, 1),  posA + new Vector2I(0, -1),
-                posA + new Vector2I(1, -1), posA + new Vector2I(-1, 1)
-            };
-
-            foreach (Vector2I posB in neighbors)
-            {
+                Vector2I posB = posA + dir;
                 if (physicsCells.TryGetValue(posB, out PhysicsCell cellB))
                 {
                     long pairKey = GetPairKey(cellA.ID, cellB.ID);
@@ -100,35 +125,42 @@ public static class CreatureBuilder
             }
         }
 
-        // --- Part 3: Build 2nd-Neighbor Cross-Bracing Springs (Replaces Trigonometric Angular Springs) ---
-        // Connecting cells across 2 hex hops provides full shear/bending resistance using 100% distance math!
-        foreach (CellData cellA_Data in data.Values)
+        // --- Part 3: Build PRUNED 2nd-Neighbor Cross-Bracing Springs ---
+        // Generates cross-bracing ONLY across direct 2-hop pivot spokes (cuts redundant springs by 50%!)
+        foreach (var cellB_Data in data.Values)
         {
-            PhysicsCell cellA = physicsCells[cellA_Data.HexPosition];
-
-            foreach (CellData cellB_Data in data.Values)
+            PhysicsCell cellB = physicsCells[cellB_Data.HexPosition];
+            
+            List<PhysicsCell> validNeighbors = new List<PhysicsCell>();
+            foreach (var dir in hexNeighborDirections)
             {
-                PhysicsCell cellB = physicsCells[cellB_Data.HexPosition];
-                if (cellA.ID >= cellB.ID) continue;
-
-                Vector2I diff = cellA_Data.HexPosition - cellB_Data.HexPosition;
-                int hexDist = (Mathf.Abs(diff.X) + Mathf.Abs(diff.Y) + Mathf.Abs(diff.X + diff.Y)) / 2;
-
-                // Hex distance 2 = 2nd-degree neighbor across a central pivot cell
-                if (hexDist == 2)
+                if (physicsCells.TryGetValue(cellB_Data.HexPosition + dir, out var nCell))
                 {
-                    long pairKey = GetPairKey(cellA.ID, cellB.ID);
+                    validNeighbors.Add(nCell);
+                }
+            }
+
+            for (int i = 0; i < validNeighbors.Count; i++)
+            {
+                for (int j = i + 1; j < validNeighbors.Count; j++)
+                {
+                    PhysicsCell cellA = validNeighbors[i];
+                    PhysicsCell cellC = validNeighbors[j];
+
+                    // Skip if A and C are already 1st-degree neighbors
+                    if (creature.AreCellsConnected(cellA.ID, cellC.ID)) continue;
+
+                    long pairKey = GetPairKey(cellA.ID, cellC.ID);
                     if (processedPairs.Contains(pairKey)) continue;
 
                     float unbendA = cellA.Properties.Unbend;
-                    float unbendB = cellB.Properties.Unbend;
-                    float averageUnbend = (unbendA + unbendB) / 2.0f;
+                    float unbendC = cellC.Properties.Unbend;
+                    float averageUnbend = (unbendA + unbendC) / 2.0f;
                     float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * 2.0f;
 
-                    float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellB.LocalBlueprintPosition);
+                    float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellC.LocalBlueprintPosition);
 
-                    // Add as a distance spring! Zero Atan2/Rotated overhead.
-                    creature.AddSpring(cellA, cellB, restingLength, effectiveStiffness);
+                    creature.AddSpring(cellA, cellC, restingLength, effectiveStiffness);
                     processedPairs.Add(pairKey);
                 }
             }

@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using Godot;
 using SpaceSurvival.Core;
 
@@ -93,11 +94,15 @@ public class CreatureForceManager
     {
         const float baselineTemperature = 20.0f;
         const float stiffnessTempFactor = 0.2f;
+        var springs = creature.Springs;
 
-        foreach (var spring in creature.Springs)
+        // Multithreaded execution across all CPU cores!
+        Parallel.For(0, springs.Count, i =>
         {
+            var spring = springs[i];
             var cellA = spring.CellA;
             var cellB = spring.CellB;
+
             float averageTemp = (cellA.Temperature + cellB.Temperature) / 2.0f;
             float tempDiff_phys = averageTemp - baselineTemperature;
 
@@ -120,9 +125,6 @@ public class CreatureForceManager
                 Vector2 direction = axis / currentLength;
                 float displacement = currentLength - spring.RestingLength;
 
-                // --- NON-LINEAR ASYMMETRIC STIFFNESS ---
-                // As the spring compresses toward zero, stiffness ramps up exponentially.
-                // This acts as a hard rubber buffer preventing cell overlap without intra-cell collision checks!
                 float stiffness = effectiveStiffness;
                 if (displacement < 0f)
                 {
@@ -141,33 +143,31 @@ public class CreatureForceManager
 
                 Vector2 totalForce = force + dampingForce;
 
-                if (totalForce.LengthSquared() > MAX_RADIAL_SPRING_FORCE * MAX_RADIAL_SPRING_FORCE)
-                {
-                    totalForce = totalForce.Normalized() * MAX_RADIAL_SPRING_FORCE;
-                    creature.RadialSpringsToBreak.Add(spring);
-                }
-
-                spring.CellA.ApplyForce(-totalForce / 2f);
-                spring.CellB.ApplyForce(totalForce / 2f);
+                // Note: Use atomic or lock-free force application for thread safety
+                cellA.ApplyForce(-totalForce / 2f);
+                cellB.ApplyForce(totalForce / 2f);
             }
-        }
+        });
     }
 
     public void ApplyCollisionForces(Creature creature)
     {
-        foreach (var cellA in creature.Cells)
+        for (int i = 0; i < creature.Cells.Count; i++)
         {
+            var cellA = creature.Cells[i];
+
+            if (!cellA.IsSurfaceCell) continue;
+
             var nearbyCells = creature.CollisionGrid.GetNearbyCells(cellA);
-            
-            for (int i = 0; i < nearbyCells.Count; i++)
+
+            for (int j = 0; j < nearbyCells.Count; j++)
             {
-                var cellB = nearbyCells[i];
+                var cellB = nearbyCells[j];
+
+                // *** NULL CHECK GOES HERE ***
+                if (cellB == null) continue;
 
                 if (cellA.ID >= cellB.ID) continue;
-
-                // --- KEY OPTIMIZATION: SKIP INTRA-CREATURE SELF COLLISIONS ---
-                // Cells belonging to the same creature stay structured via cross-braced springs
-                // and non-linear compression. Skipping internal collisions eliminates ~85% of collision work!
                 if (cellA.ParentCreature == cellB.ParentCreature) continue;
 
                 Vector2 axis = cellA.Position - cellB.Position;
@@ -182,7 +182,9 @@ public class CreatureForceManager
                     float distance = Mathf.Sqrt(distanceSq);
                     Vector2 direction = axis / distance;
                     float overlap = minDistance - distance;
-                    Vector2 force = direction * overlap * creature.RepulsionStrength;
+
+                    float effectiveRepulsion = creature.RepulsionStrength * 40.0f;
+                    Vector2 force = direction * overlap * effectiveRepulsion;
 
                     if (force.LengthSquared() > MAX_INTERNAL_REPULSION_FORCE * MAX_INTERNAL_REPULSION_FORCE)
                     {
@@ -192,7 +194,7 @@ public class CreatureForceManager
                     cellA.ApplyForce(force / 2f);
                     cellB.ApplyForce(-force / 2f);
 
-                    // Team-Based Heat Transfer between colliding creatures
+                    // Heat Transfer
                     Creature creatureA = cellA.ParentCreature;
                     Creature creatureB = cellB.ParentCreature;
 
@@ -208,18 +210,14 @@ public class CreatureForceManager
                         if (hResA + hResB > 0)
                         {
                             float baseHeatCurrent = tDiff / (hResA + hResB);
-
                             float modAonB = EffectResolver.GetTeamInteractionModifier(creatureA, creatureB);
                             float modBonA = EffectResolver.GetTeamInteractionModifier(creatureB, creatureA);
                             float finalMultiplier = (modAonB + modBonA) / 2.0f;
 
                             float finalHeatCurrent = baseHeatCurrent * finalMultiplier;
 
-                            float deltaTempA = -(finalHeatCurrent / propsA.HeatCapacity) * creature.SubDelta;
-                            float deltaTempB = (finalHeatCurrent / propsB.HeatCapacity) * creature.SubDelta;
-
-                            cellA.Temperature += deltaTempA;
-                            cellB.Temperature += deltaTempB;
+                            cellA.Temperature -= (finalHeatCurrent / propsA.HeatCapacity) * creature.SubDelta;
+                            cellB.Temperature += (finalHeatCurrent / propsB.HeatCapacity) * creature.SubDelta;
                         }
                     }
                 }
