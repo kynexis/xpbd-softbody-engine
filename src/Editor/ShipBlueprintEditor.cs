@@ -11,6 +11,9 @@ public partial class ShipBlueprintEditor : Node2D
     [Export] public int GridHeight { get; set; } = 32;
     [Export] public float TileSize { get; set; } = 16f;
 
+    // UI Scale Setting (Default 1.35x for larger, easier-to-read editor bottom bar)
+    [Export] public float UIScale { get; set; } = 1.35f;
+
     public ShipBlueprint Blueprint { get; private set; } = null!;
     public Camera2D? TargetCamera { get; set; }
 
@@ -67,23 +70,19 @@ public partial class ShipBlueprintEditor : Node2D
             TextureRegionSize = new Vector2I((int)TileSize, (int)TileSize)
         };
 
-        // Setup base tiles + Godot 4 alternative rotation transforms!
         for (int i = 0; i < 16; i++)
         {
             Vector2I atlasCoords = new Vector2I(i, 0);
             source.CreateTile(atlasCoords);
 
-            // Create alternative tile 1 (90° rotation)
             int alt1 = source.CreateAlternativeTile(atlasCoords);
             var data1 = source.GetTileData(atlasCoords, alt1);
             data1.Transpose = true; data1.FlipV = true;
 
-            // Create alternative tile 2 (180° rotation)
             int alt2 = source.CreateAlternativeTile(atlasCoords);
             var data2 = source.GetTileData(atlasCoords, alt2);
             data2.FlipH = true; data2.FlipV = true;
 
-            // Create alternative tile 3 (270° rotation)
             int alt3 = source.CreateAlternativeTile(atlasCoords);
             var data3 = source.GetTileData(atlasCoords, alt3);
             data3.Transpose = true; data3.FlipH = true;
@@ -144,6 +143,43 @@ public partial class ShipBlueprintEditor : Node2D
         AddChild(_overlay);
     }
 
+    private StyleBoxFlat CreateSciFiPanelStyle(Color borderColor, Color bgColor)
+    {
+        return new StyleBoxFlat
+        {
+            BgColor = bgColor,
+            BorderWidthTop = (int)(2 * UIScale),
+            BorderColor = borderColor,
+            CornerRadiusTopLeft = (int)(8 * UIScale),
+            CornerRadiusTopRight = (int)(8 * UIScale),
+            ContentMarginLeft = (int)(16 * UIScale),
+            ContentMarginRight = (int)(16 * UIScale),
+            ContentMarginTop = (int)(12 * UIScale),
+            ContentMarginBottom = (int)(12 * UIScale)
+        };
+    }
+
+    private StyleBoxFlat CreateSciFiButtonStyle(Color accentColor, bool isHover = false)
+    {
+        return new StyleBoxFlat
+        {
+            BgColor = isHover ? accentColor.Darkened(0.55f) : new Color(0.06f, 0.1f, 0.16f, 0.88f),
+            BorderWidthLeft = (int)(1 * UIScale),
+            BorderWidthTop = (int)(1 * UIScale),
+            BorderWidthRight = (int)(1 * UIScale),
+            BorderWidthBottom = (int)(1 * UIScale),
+            BorderColor = accentColor,
+            CornerRadiusTopLeft = (int)(5 * UIScale),
+            CornerRadiusTopRight = (int)(5 * UIScale),
+            CornerRadiusBottomLeft = (int)(5 * UIScale),
+            CornerRadiusBottomRight = (int)(5 * UIScale),
+            ContentMarginLeft = (int)(14 * UIScale),
+            ContentMarginRight = (int)(14 * UIScale),
+            ContentMarginTop = (int)(8 * UIScale),
+            ContentMarginBottom = (int)(8 * UIScale)
+        };
+    }
+
     private void BuildEditorUI()
     {
         _uiCanvasLayer = new CanvasLayer 
@@ -154,16 +190,14 @@ public partial class ShipBlueprintEditor : Node2D
         AddChild(_uiCanvasLayer);
 
         var mainPanel = new PanelContainer();
+        mainPanel.AddThemeStyleboxOverride("panel", CreateSciFiPanelStyle(Colors.Cyan, new Color(0.03f, 0.06f, 0.1f, 0.94f)));
         _uiCanvasLayer.AddChild(mainPanel);
 
         mainPanel.AnchorLeft = 0f;
         mainPanel.AnchorRight = 1f;
         mainPanel.AnchorTop = 1f;
         mainPanel.AnchorBottom = 1f;
-        mainPanel.OffsetTop = -135f;
-        mainPanel.OffsetBottom = 0f;
-        mainPanel.OffsetLeft = 0f;
-        mainPanel.OffsetRight = 0f;
+        mainPanel.OffsetTop = -180f * UIScale;
 
         var vbox = new VBoxContainer();
         mainPanel.AddChild(vbox);
@@ -171,9 +205,9 @@ public partial class ShipBlueprintEditor : Node2D
         var categoryRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         vbox.AddChild(categoryRow);
 
-        var btnStruct = new Button { Text = "  [ Structure ]  " };
-        var btnFlight = new Button { Text = "  [ Flight & Power ]  " };
-        var btnInterior = new Button { Text = "  [ Interior & Utility ]  " };
+        var btnStruct = CreateStyledButton("[ Structure ]", Colors.Cyan);
+        var btnFlight = CreateStyledButton("[ Flight & Power ]", Colors.Gold);
+        var btnInterior = CreateStyledButton("[ Interior & Utility ]", Colors.SpringGreen);
 
         categoryRow.AddChild(btnStruct);
         categoryRow.AddChild(btnFlight);
@@ -183,8 +217,11 @@ public partial class ShipBlueprintEditor : Node2D
         vbox.AddChild(toolRow);
 
         _selectedTileLabel = new Label { Text = " Selected: Hull Armor (0°) " };
-        _symmetryButton = new Button { Text = " Symmetry: ON (S) " };
-        var applyButton = new Button { Text = " MAKE IT SO / APPLY (B) " };
+        _selectedTileLabel.AddThemeColorOverride("font_color", Colors.Cyan);
+        _selectedTileLabel.AddThemeFontSizeOverride("font_size", (int)(13 * UIScale));
+
+        _symmetryButton = CreateStyledButton(" Symmetry: ON (S) ", Colors.LightBlue);
+        var applyButton = CreateStyledButton(" MAKE IT SO / APPLY (B) ", Colors.LawnGreen);
 
         _symmetryButton.Pressed += () => ToggleSymmetry();
         applyButton.Pressed += () => CloseEditorAndApply();
@@ -203,30 +240,40 @@ public partial class ShipBlueprintEditor : Node2D
         ShowCategoryStructure();
     }
 
+    private Button CreateStyledButton(string text, Color accentColor)
+    {
+        var btn = new Button { Text = text };
+        btn.AddThemeStyleboxOverride("normal", CreateSciFiButtonStyle(accentColor, false));
+        btn.AddThemeStyleboxOverride("hover", CreateSciFiButtonStyle(accentColor, true));
+        btn.AddThemeColorOverride("font_color", Colors.White);
+        btn.AddThemeFontSizeOverride("font_size", (int)(12 * UIScale));
+        return btn;
+    }
+
     private void ShowCategoryStructure()
     {
         ClearPaletteButtons();
-        AddTileButton("Hull Armor", 1);
-        AddTileButton("Corridor", 2);
-        AddTileButton("Airlock Door", 15);
-        AddTileButton("Eraser (R-Click)", 0);
+        AddTileButton("Hull Armor", 1, Colors.Cyan);
+        AddTileButton("Corridor", 2, Colors.Cyan);
+        AddTileButton("Airlock Door", 15, Colors.Cyan);
+        AddTileButton("Eraser (R-Click)", 0, Colors.OrangeRed);
     }
 
     private void ShowCategoryFlight()
     {
         ClearPaletteButtons();
-        AddTileButton("Thruster Engine (R to Rotate)", 5);
-        AddTileButton("Generator", 3);
-        AddTileButton("Battery", 13);
+        AddTileButton("Thruster Engine (R to Rotate)", 5, Colors.Gold);
+        AddTileButton("Generator", 3, Colors.Gold);
+        AddTileButton("Battery", 13, Colors.Gold);
     }
 
     private void ShowCategoryInterior()
     {
         ClearPaletteButtons();
-        AddTileButton("Pilot Seat", 9);
-        AddTileButton("Storage Container", 12);
-        AddTileButton("Life Support", 14);
-        AddTileButton("Vent", 4);
+        AddTileButton("Pilot Seat", 9, Colors.SpringGreen);
+        AddTileButton("Storage Container", 12, Colors.SpringGreen);
+        AddTileButton("Life Support", 14, Colors.SpringGreen);
+        AddTileButton("Vent", 4, Colors.SpringGreen);
     }
 
     private void ClearPaletteButtons()
@@ -237,9 +284,9 @@ public partial class ShipBlueprintEditor : Node2D
         }
     }
 
-    private void AddTileButton(string name, ushort tileTypeId)
+    private void AddTileButton(string name, ushort tileTypeId, Color categoryColor)
     {
-        var btn = new Button { Text = name };
+        var btn = CreateStyledButton(name, categoryColor);
         btn.Pressed += () => SelectTileType(name, tileTypeId);
         _paletteContainer.AddChild(btn);
     }
@@ -313,7 +360,7 @@ public partial class ShipBlueprintEditor : Node2D
         Vector2 globalMouse = GetViewport().GetMousePosition();
         float viewportHeight = GetViewportRect().Size.Y;
 
-        if (globalMouse.Y < viewportHeight - 135f)
+        if (globalMouse.Y < viewportHeight - (180f * UIScale))
         {
             if (Input.IsMouseButtonPressed(MouseButton.Left))
             {
@@ -336,7 +383,7 @@ public partial class ShipBlueprintEditor : Node2D
             2 => GridTile.CreateCorridor(),
             3 => GridTile.CreateGenerator(),
             4 => GridTile.CreateVent(),
-            5 => GridTile.CreateThruster(_currentRotation), // Applies current R rotation!
+            5 => GridTile.CreateThruster(_currentRotation),
             9 => GridTile.CreatePilotSeat(),
             12 => GridTile.CreateStorage(),
             13 => GridTile.CreateBattery(),
@@ -352,12 +399,11 @@ public partial class ShipBlueprintEditor : Node2D
             int mirroredX = Mathf.RoundToInt(2 * _symmetryAxisX - x - 1);
             if (mirroredX >= 0 && mirroredX < GridWidth)
             {
-                // Invert horizontal rotation for mirrored thrusters!
                 byte mirrorRotation = _currentRotation switch
                 {
-                    1 => 3, // Right -> Left
-                    3 => 1, // Left -> Right
-                    _ => _currentRotation // North/South stays same
+                    1 => 3,
+                    3 => 1,
+                    _ => _currentRotation
                 };
 
                 GridTile mirrorTile = tile;
@@ -378,7 +424,6 @@ public partial class ShipBlueprintEditor : Node2D
         }
         else
         {
-            // Pass rotation as alternativeTile parameter!
             _tileMap.SetCell(coords, 0, new Vector2I(tile.TileTypeId, 0), alternativeTile: tile.Rotation);
         }
     }
@@ -393,7 +438,7 @@ public partial class ShipBlueprintEditor : Node2D
             }
             else if (keyEvent.Keycode == Key.R)
             {
-                RotateSelectedTile(); // Press R to rotate tile!
+                RotateSelectedTile();
             }
         }
 
