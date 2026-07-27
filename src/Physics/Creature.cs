@@ -207,12 +207,12 @@ public partial class Creature : Node2D
             var cellA = spring.CellA;
             var cellB = spring.CellB;
 
-            Vector2 blueprintVec = cellB.LocalBlueprintPosition - cellA.LocalBlueprintPosition;
             Vector2 worldVec = cellB.Position - cellA.Position;
 
-            if (blueprintVec.LengthSquared() > 0 && worldVec.LengthSquared() > 0)
+            if (worldVec.LengthSquared() > 0)
             {
-                Vector2 rotation = worldVec.Rotated(-blueprintVec.Angle());
+                // Zero Atan2 calls! Uses pre-calculated BlueprintAngle.
+                Vector2 rotation = worldVec.Rotated(-spring.BlueprintAngle);
                 orientationVectorsCache[cellA.ID] += rotation;
                 orientationVectorsCache[cellB.ID] += rotation;
             }

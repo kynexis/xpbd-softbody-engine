@@ -26,11 +26,11 @@ public partial class ShipGridManager : Node2D
 
     private readonly Dictionary<ushort, Vector2I> _tileAtlasMap = new();
     private readonly List<Creature> _creatures = new();
-    private readonly SpatialGrid _spatialGrid = new SpatialGrid(12);
+    private readonly SpatialGrid _spatialGrid = new SpatialGrid(24);
 
     private bool _showSDFDebug = false;
     private PhysicsCell? _draggedCell = null;
-    
+
     private ShipBlueprintEditor _editor = null!;
     private bool _isBuildMode = false;
 
@@ -47,7 +47,7 @@ public partial class ShipGridManager : Node2D
         BuildInitialLayout();
 
         SDF.RecalculateFull(Grid);
-        
+
         SetupPlayer();
         SetupEditor();
         SetupShipController();
@@ -67,7 +67,7 @@ public partial class ShipGridManager : Node2D
         var controller = new ShipController { Name = "ShipController" };
         AddChild(controller);
     }
-    
+
     private void SetupEditor()
     {
         _editor = new ShipBlueprintEditor
@@ -79,7 +79,7 @@ public partial class ShipGridManager : Node2D
             ProcessMode = ProcessModeEnum.Disabled,
             TargetCamera = _flightCamera
         };
-    
+
         _rigidBody.AddChild(_editor);
     }
 
@@ -136,22 +136,22 @@ public partial class ShipGridManager : Node2D
 
         var colors = new Color[]
         {
-            new Color(0.1f, 0.1f, 0.15f, 0f),  // 0: transparent
-            new Color(0.4f, 0.45f, 0.55f),      // 1: hull
-            new Color(0.3f, 0.35f, 0.4f),       // 2: corridor
-            new Color(0.6f, 0.5f, 0.2f),        // 3: generator
-            new Color(0.2f, 0.5f, 0.3f),        // 4: vent
-            new Color(0.9f, 0.3f, 0.1f),        // 5: Main Thruster
-            new Color(0.8f, 0.2f, 0.5f),        // 6: Reverse Thruster
-            new Color(0.2f, 0.6f, 0.9f),        // 7: Strafe Thruster
-            new Color(0.9f, 0.8f, 0.2f),        // 8: RCS Thruster
-            new Color(0.1f, 0.8f, 0.8f),        // 9: Pilot Seat
-            new Color(0.45f, 0.38f, 0.3f),      // 10: Rock
-            new Color(0.95f, 0.75f, 0.1f),      // 11: Ore
-            new Color(0.1f, 0.7f, 0.3f),        // 12: Storage Container (Teal)
-            new Color(0.2f, 0.8f, 0.2f),        // 13: Battery
-            new Color(0.2f, 0.4f, 0.8f),        // 14: Life Support
-            new Color(0.9f, 0.1f, 0.8f),        // 15: Airlock / Exit Door (Magenta)
+            new Color(0.1f, 0.1f, 0.15f, 0f), // 0: transparent
+            new Color(0.4f, 0.45f, 0.55f), // 1: hull
+            new Color(0.3f, 0.35f, 0.4f), // 2: corridor
+            new Color(0.6f, 0.5f, 0.2f), // 3: generator
+            new Color(0.2f, 0.5f, 0.3f), // 4: vent
+            new Color(0.9f, 0.3f, 0.1f), // 5: Main Thruster
+            new Color(0.8f, 0.2f, 0.5f), // 6: Reverse Thruster
+            new Color(0.2f, 0.6f, 0.9f), // 7: Strafe Thruster
+            new Color(0.9f, 0.8f, 0.2f), // 8: RCS Thruster
+            new Color(0.1f, 0.8f, 0.8f), // 9: Pilot Seat
+            new Color(0.45f, 0.38f, 0.3f), // 10: Rock
+            new Color(0.95f, 0.75f, 0.1f), // 11: Ore
+            new Color(0.1f, 0.7f, 0.3f), // 12: Storage Container (Teal)
+            new Color(0.2f, 0.8f, 0.2f), // 13: Battery
+            new Color(0.2f, 0.4f, 0.8f), // 14: Life Support
+            new Color(0.9f, 0.1f, 0.8f), // 15: Airlock / Exit Door (Magenta)
         };
 
         for (int i = 0; i < cols; i++)
@@ -181,7 +181,7 @@ public partial class ShipGridManager : Node2D
             for (int x = 0; x < GridWidth; x++)
             {
                 bool isHullZone = x < hullThickness || x >= GridWidth - hullThickness
-                    || y < hullThickness || y >= GridHeight - hullThickness;
+                                                    || y < hullThickness || y >= GridHeight - hullThickness;
 
                 if (isHullZone)
                     Grid.SetTile(x, y, GridTile.CreateHull());
@@ -253,7 +253,7 @@ public partial class ShipGridManager : Node2D
         _creatures.Add(creature);
 
         // Spawns a 91-cell organism with Heart core and Basic shell
-        var blueprint = CreatureBuilder.CreateLargeBlueprint(5); 
+        var blueprint = CreatureBuilder.CreateLargeBlueprint(5);
         CreatureBuilder.BuildCreatureFromData(creature, blueprint);
 
         Vector2 com = creature.GetCenterOfMass();
@@ -266,73 +266,85 @@ public partial class ShipGridManager : Node2D
     }
 
     public override void _PhysicsProcess(double delta)
-{
-    if (_isBuildMode) return;
-
-    if (_creatures.Count > 0)
     {
-        // 1. SURFACE-ONLY SPATIAL GRID REGISTRATION
-        _spatialGrid.Clear();
-        for (int c = 0; c < _creatures.Count; c++)
+        if (_isBuildMode) return;
+
+        if (_creatures.Count > 0)
         {
-            var creatureCells = _creatures[c].Cells;
-            for (int i = 0; i < creatureCells.Count; i++)
+            _spatialGrid.Clear();
+            for (int c = 0; c < _creatures.Count; c++)
             {
-                var cell = creatureCells[i];
-                if (cell.IsSurfaceCell)
+                var creatureCells = _creatures[c].Cells;
+                for (int i = 0; i < creatureCells.Count; i++)
                 {
-                    _spatialGrid.RegisterCell(cell);
+                    var cell = creatureCells[i];
+                    if (cell.IsSurfaceCell)
+                    {
+                        _spatialGrid.RegisterCell(cell);
+                    }
                 }
             }
-        }
 
-        int substeps = 4;
-        float subDelta = (float)delta / substeps;
+            int substeps = 4;
+            float subDelta = (float)delta / substeps;
 
-        for (int s = 0; s < substeps; s++)
-        {
+            // Apply drag force once per substep on main thread
             if (_draggedCell != null)
             {
                 Vector2 localMouse = _tileMap.ToLocal(GetGlobalMousePosition());
                 Vector2 dragVector = localMouse - _draggedCell.Position;
-                float maxDragForce = 800f;
-                Vector2 dragForce = dragVector * 30f;
-                if (dragForce.LengthSquared() > maxDragForce * maxDragForce)
-                    dragForce = dragForce.Normalized() * maxDragForce;
+                Vector2 dragForce = dragVector * 150f;
+                float maxForce = 3000f;
+                if (dragForce.LengthSquared() > maxForce * maxForce)
+                    dragForce = dragForce.Normalized() * maxForce;
 
                 _draggedCell.ApplyForce(dragForce);
             }
 
-            // 2. PARALLEL CREATURE PHYSICS SOLVER
-            System.Threading.Tasks.Parallel.For(0, _creatures.Count, c =>
+            for (int s = 0; s < substeps; s++)
+            {
+                // For small creature counts, standard for loop avoids ThreadPool barrier overhead
+                if (_creatures.Count < 16)
+                {
+                    for (int c = 0; c < _creatures.Count; c++)
+                    {
+                        StepCreaturePhysics(_creatures[c], subDelta);
+                    }
+                }
+                else
+                {
+                    System.Threading.Tasks.Parallel.For(0, _creatures.Count,
+                        c => { StepCreaturePhysics(_creatures[c], subDelta); });
+                }
+            }
+
+            for (int c = 0; c < _creatures.Count; c++)
             {
                 var creature = _creatures[c];
-                if (creature.Cells.Count == 0) return;
-
-                Vector2 centerOfMass = creature.GetCenterOfMass();
-
-                creature.forceManager.ApplyRadialSpringForces(creature);
-                creature.forceManager.ApplyCollisionForces(creature);
-                creature.forceManager.ApplyEnvironmentalForces(creature, SDF, TileSize);
-                creature.forceManager.ApplyGlobalAngularDrag(creature, centerOfMass);
-
-                creature.UpdatePhysics(subDelta);
-                creature.systemsManager.UpdateSubstepSystems(creature, false, subDelta);
-            });
+                creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
+                creature.UpdateCellOrientations();
+                creature.QueueRedraw();
+            }
         }
 
-        for (int c = 0; c < _creatures.Count; c++)
-        {
-            var creature = _creatures[c];
-            creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
-            creature.UpdateCellOrientations();
-            creature.QueueRedraw();
-        }
+        QueueRedraw();
     }
 
-    QueueRedraw();
-}
-    
+    private void StepCreaturePhysics(Creature creature, float subDelta)
+    {
+        if (creature.Cells.Count == 0) return;
+
+        Vector2 centerOfMass = creature.GetCenterOfMass();
+
+        creature.forceManager.ApplyRadialSpringForces(creature);
+        creature.forceManager.ApplyCollisionForces(creature);
+        creature.forceManager.ApplyEnvironmentalForces(creature, SDF, TileSize);
+        creature.forceManager.ApplyGlobalAngularDrag(creature, centerOfMass);
+
+        creature.UpdatePhysics(subDelta);
+        creature.systemsManager.UpdateSubstepSystems(creature, false, subDelta);
+    }
+
     public void ToggleBuildMode()
     {
         _isBuildMode = !_isBuildMode;
@@ -399,6 +411,7 @@ public partial class ShipGridManager : Node2D
                 QueueRedraw();
                 return;
             }
+
             if (keyEvent.Keycode == Key.C)
             {
                 Vector2 localMouse = _tileMap.ToLocal(GetGlobalMousePosition());
@@ -419,10 +432,10 @@ public partial class ShipGridManager : Node2D
                     for (int i = 0; i < cells.Count; i++)
                     {
                         var cell = cells[i];
-                
+
                         // FIXED: Minimum 16px click box so small radius 2.0 cells are easy to grab
-                        float pickRadius = Mathf.Max(cell.Radius * 4f, 16f); 
-                
+                        float pickRadius = Mathf.Max(cell.Radius * 4f, 16f);
+
                         if (cell.Position.DistanceTo(localMouse) < pickRadius)
                         {
                             _draggedCell = cell;
