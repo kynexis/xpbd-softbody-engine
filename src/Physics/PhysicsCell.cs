@@ -34,6 +34,11 @@ public class PhysicsCell
 	// Others
 	public float Poison { get; set; } = 0.0f;
 	public float Maturity { get; set; } = 0.0f; // Could be used for growth animations/logic
+	
+	// Accumulator fields for zero-allocation system updates
+	public float HealthDelta { get; set; } = 0f;
+	public float TemperatureDelta { get; set; } = 0f;
+	public float VoltageDelta { get; set; } = 0f;
 
 	public PhysicsCell(Vector2 startPosition, Vector2 localBlueprintPosition, Vector2I hexPosition, CellType type, CellTypeProperties properties)
 	{

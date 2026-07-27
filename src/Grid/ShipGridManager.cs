@@ -33,6 +33,17 @@ public partial class ShipGridManager : Node2D
 
     private ShipBlueprintEditor _editor = null!;
     private bool _isBuildMode = false;
+    
+    // Performance Profiling
+    private System.Diagnostics.Stopwatch _profStopwatch = new System.Diagnostics.Stopwatch();
+    private float _profTimer = 0f;
+    private double _timeGridClear = 0;
+    private double _timeSprings = 0;
+    private double _timeCollisions = 0;
+    private double _timeSDF = 0;
+    private double _timePhysicsIntegration = 0;
+    private double _timeSystems = 0;
+    private double _timeOrientations = 0;
 
     public override void _Ready()
     {
@@ -267,64 +278,89 @@ public partial class ShipGridManager : Node2D
 
     public override void _PhysicsProcess(double delta)
     {
-        if (_isBuildMode) return;
+        if (_isBuildMode || _creatures.Count == 0) return;
 
-        if (_creatures.Count > 0)
+        _profTimer += (float)delta;
+        bool shouldReport = _profTimer >= 1.0f; // Print report every 1 second
+
+        // 1. Spatial Grid Registration
+        _profStopwatch.Restart();
+        _spatialGrid.Clear();
+        for (int c = 0; c < _creatures.Count; c++)
         {
-            _spatialGrid.Clear();
-            for (int c = 0; c < _creatures.Count; c++)
+            var creatureCells = _creatures[c].Cells;
+            for (int i = 0; i < creatureCells.Count; i++)
             {
-                var creatureCells = _creatures[c].Cells;
-                for (int i = 0; i < creatureCells.Count; i++)
+                if (creatureCells[i].IsSurfaceCell)
                 {
-                    var cell = creatureCells[i];
-                    if (cell.IsSurfaceCell)
-                    {
-                        _spatialGrid.RegisterCell(cell);
-                    }
+                    _spatialGrid.RegisterCell(creatureCells[i]);
                 }
             }
+        }
 
-            int substeps = 4;
-            float subDelta = (float)delta / substeps;
+        _timeGridClear = _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // Apply drag force once per substep on main thread
-            if (_draggedCell != null)
-            {
-                Vector2 localMouse = _tileMap.ToLocal(GetGlobalMousePosition());
-                Vector2 dragVector = localMouse - _draggedCell.Position;
-                Vector2 dragForce = dragVector * 150f;
-                float maxForce = 3000f;
-                if (dragForce.LengthSquared() > maxForce * maxForce)
-                    dragForce = dragForce.Normalized() * maxForce;
+        int substeps = 4;
+        float subDelta = (float)delta / substeps;
 
-                _draggedCell.ApplyForce(dragForce);
-            }
+        _timeSprings = 0;
+        _timeCollisions = 0;
+        _timeSDF = 0;
+        _timePhysicsIntegration = 0;
+        _timeSystems = 0;
 
-            for (int s = 0; s < substeps; s++)
-            {
-                // For small creature counts, standard for loop avoids ThreadPool barrier overhead
-                if (_creatures.Count < 16)
-                {
-                    for (int c = 0; c < _creatures.Count; c++)
-                    {
-                        StepCreaturePhysics(_creatures[c], subDelta);
-                    }
-                }
-                else
-                {
-                    System.Threading.Tasks.Parallel.For(0, _creatures.Count,
-                        c => { StepCreaturePhysics(_creatures[c], subDelta); });
-                }
-            }
-
+        // 2. Substep Loop
+        for (int s = 0; s < substeps; s++)
+        {
             for (int c = 0; c < _creatures.Count; c++)
             {
                 var creature = _creatures[c];
-                creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
-                creature.UpdateCellOrientations();
-                creature.QueueRedraw();
+                if (creature.Cells.Count == 0) continue;
+
+                Vector2 centerOfMass = creature.GetCenterOfMass();
+
+                _profStopwatch.Restart();
+                creature.forceManager.ApplyRadialSpringForces(creature);
+                _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
+
+                _profStopwatch.Restart();
+                creature.forceManager.ApplyCollisionForces(creature);
+                _timeCollisions += _profStopwatch.Elapsed.TotalMilliseconds;
+
+                _profStopwatch.Restart();
+                creature.forceManager.ApplyEnvironmentalForces(creature, SDF, TileSize);
+                _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
+
+                _profStopwatch.Restart();
+                creature.UpdatePhysics(subDelta);
+                _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
             }
+        }
+
+        // 3. Frame Updates
+        _profStopwatch.Restart();
+        for (int c = 0; c < _creatures.Count; c++)
+        {
+            var creature = _creatures[c];
+            creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
+        }
+
+        _timeOrientations = _profStopwatch.Elapsed.TotalMilliseconds;
+
+        // Print Report
+        if (shouldReport)
+        {
+            _profTimer = 0f;
+            GD.Print($"=== PHYSICS PROFILER ({_creatures.Count} Creatures | {_creatures.Count * 91} Cells) ===");
+            GD.Print($"1. Spatial Grid Setup : {_timeGridClear:F2} ms");
+            GD.Print($"2. Radial Springs     : {_timeSprings:F2} ms");
+            GD.Print($"3. Inter-Collisions   : {_timeCollisions:F2} ms");
+            GD.Print($"4. SDF Wall Forces    : {_timeSDF:F2} ms");
+            GD.Print($"5. Verlet Integration : {_timePhysicsIntegration:F2} ms");
+            GD.Print($"7. Orientations/Redraw: {_timeOrientations:F2} ms");
+            GD.Print(
+                $"TOTAL SUBSTEP TIME    : {(_timeSprings + _timeCollisions + _timeSDF + _timePhysicsIntegration + _timeSystems):F2} ms");
+            GD.Print("=================================================");
         }
 
         QueueRedraw();
@@ -341,8 +377,7 @@ public partial class ShipGridManager : Node2D
         creature.forceManager.ApplyEnvironmentalForces(creature, SDF, TileSize);
         creature.forceManager.ApplyGlobalAngularDrag(creature, centerOfMass);
 
-        creature.UpdatePhysics(subDelta);
-        creature.systemsManager.UpdateSubstepSystems(creature, false, subDelta);
+        creature.UpdatePhysics(subDelta);;
     }
 
     public void ToggleBuildMode()
