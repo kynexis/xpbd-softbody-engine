@@ -1,6 +1,5 @@
 using Godot;
 using System.Collections.Generic;
-using System.Linq;
 using SpaceSurvival.Physics;
 
 public enum Team
@@ -65,7 +64,6 @@ public partial class Creature : Node2D
     public int SeekerCellCount { get; set; } = 0;
     public Team Team { get; set; } = Team.Neutral;
 
-    // Pre-allocated dictionary to prevent GC heap allocations during cell orientation updates
     private readonly Dictionary<int, Vector2> orientationVectorsCache = new();
 
     #endregion
@@ -103,6 +101,34 @@ public partial class Creature : Node2D
             debrisCells[i].Update(delta);
         }
     }
+    
+    /// <summary>
+    /// Autonomous AI locomotion steering towards a target world position using normalized cell forces.
+    /// </summary>
+    public void UpdateAISteering(Vector2 targetLocalPos)
+    {
+        if (cells.Count == 0) return;
+
+        Vector2 com = GetCenterOfMass();
+        Vector2 toTarget = (targetLocalPos - com);
+        float distSq = toTarget.LengthSquared();
+
+        if (distSq < 400f) return; // Arrived at target (within 20px)
+
+        Vector2 desiredDir = toTarget.Normalized();
+        Vector2 currentForward = ForwardDirection;
+
+        float dot = currentForward.Dot(desiredDir);
+        float cross = currentForward.Cross(desiredDir);
+
+        // Proportional Turn: Scale turning down smoothly as heading aligns to prevent overshoot
+        float turnInput = Mathf.Clamp(cross * 2.5f, -1.0f, 1.0f);
+        
+        // Thrust Input: Only fire forward thrusters/cilia when facing generally toward target (within ~60 deg)
+        float thrustInput = (dot > 0.5f) ? Mathf.Clamp(dot, 0.0f, 1.0f) : 0.0f;
+
+        ApplyPlayerInputForces(thrustInput, turnInput, com);
+    }
 
     public void ApplyPlayerInputForces(float thrustInput, float turnInput, Vector2 frameCenterOfMass)
     {
@@ -114,20 +140,8 @@ public partial class Creature : Node2D
         for (int i = 0; i < cells.Count; i++)
         {
             var cell = cells[i];
-            const float baselineTemperature = 20.0f;
-            const float movementTempFactor = 0.02f;
-            const float playerThermalPenaltyReduction = 0.25f;
-
-            float tempPenalty = 0.0f;
-            if (cell.Temperature < baselineTemperature && Team == Team.Player)
-            {
-                tempPenalty = (baselineTemperature - cell.Temperature) * movementTempFactor * playerThermalPenaltyReduction;
-            }
-
-            float movementModifier = Mathf.Max(0.0f, 1.0f - tempPenalty);
-
-            totalSwimForce += cell.Properties.SwimSpeed * GlobalSwimSpeedMultiplier * movementModifier;
-            totalTurnForce += cell.Properties.TurnSpeed * GlobalTurnSpeedMultiplier * movementModifier;
+            totalSwimForce += cell.Properties.SwimSpeed * GlobalSwimSpeedMultiplier;
+            totalTurnForce += cell.Properties.TurnSpeed * GlobalTurnSpeedMultiplier;
         }
 
         float swimForcePerCell = totalSwimForce / cells.Count;
@@ -137,11 +151,24 @@ public partial class Creature : Node2D
         for (int i = 0; i < cells.Count; i++)
         {
             var cell = cells[i];
-            cell.ApplyForce(creatureForward * thrustInput * swimForcePerCell);
 
-            Vector2 relativePos = cell.Position - frameCenterOfMass;
-            Vector2 tangentialDir_CW = new Vector2(relativePos.Y, -relativePos.X);
-            cell.ApplyForce(-tangentialDir_CW * turnInput * turnForcePerCell * TurnSensitivity);
+            // 1. Forward Thrust
+            if (thrustInput > 0f)
+            {
+                cell.ApplyForce(creatureForward * thrustInput * swimForcePerCell);
+            }
+
+            // 2. Rotational Torque (Normalized tangential vector prevents tearing!)
+            if (Mathf.Abs(turnInput) > 0.01f)
+            {
+                Vector2 relativePos = cell.Position - frameCenterOfMass;
+                if (relativePos.LengthSquared() > 0.001f)
+                {
+                    // Clockwise perpendicular vector, normalized to prevent distance scaling bias
+                    Vector2 tangentialDir_CW = new Vector2(-relativePos.Y, relativePos.X).Normalized();
+                    cell.ApplyForce(tangentialDir_CW * turnInput * turnForcePerCell * TurnSensitivity * 50f);
+                }
+            }
         }
     }
 
@@ -211,7 +238,6 @@ public partial class Creature : Node2D
 
             if (worldVec.LengthSquared() > 0)
             {
-                // Zero Atan2 calls! Uses pre-calculated BlueprintAngle.
                 Vector2 rotation = worldVec.Rotated(-spring.BlueprintAngle);
                 orientationVectorsCache[cellA.ID] += rotation;
                 orientationVectorsCache[cellB.ID] += rotation;

@@ -62,12 +62,13 @@ public static class CreatureBuilder
             connectionCounts[newCell.ID] = 0;
         }
 
-        // --- Part 1B: Detect Surface Boundary Cells ---
+        // --- Part 1B: Detect 2-Ring Surface Shell (Outer Surface + Sub-Surface Bumper) ---
+        var ring1Hexes = new HashSet<Vector2I>();
+
+        // Step 1: Detect Ring 1 (Outermost boundary)
         foreach (CellData cellData in data.Values)
         {
-            PhysicsCell cell = physicsCells[cellData.HexPosition];
             int neighborCount = 0;
-
             foreach (var dir in hexNeighborDirections)
             {
                 if (physicsCells.ContainsKey(cellData.HexPosition + dir))
@@ -76,8 +77,35 @@ public static class CreatureBuilder
                 }
             }
 
-            // Cells with fewer than 6 hex neighbors sit on the outer surface shell!
-            cell.IsSurfaceCell = neighborCount < 6;
+            if (neighborCount < 6)
+            {
+                ring1Hexes.Add(cellData.HexPosition);
+            }
+        }
+
+        // Step 2: Mark Ring 1 AND Ring 2 (sub-surface) cells as IsSurfaceCell = true
+        foreach (CellData cellData in data.Values)
+        {
+            PhysicsCell cell = physicsCells[cellData.HexPosition];
+
+            if (ring1Hexes.Contains(cellData.HexPosition))
+            {
+                cell.IsSurfaceCell = true;
+                continue;
+            }
+
+            // Check if adjacent to Ring 1 (Ring 2 sub-surface shell)
+            bool isRing2 = false;
+            foreach (var dir in hexNeighborDirections)
+            {
+                if (ring1Hexes.Contains(cellData.HexPosition + dir))
+                {
+                    isRing2 = true;
+                    break;
+                }
+            }
+
+            cell.IsSurfaceCell = isRing2;
         }
 
         // --- Part 1C: Center Blueprint Positions ---
@@ -94,7 +122,7 @@ public static class CreatureBuilder
             cell.OldPosition = cell.Position;
         }
 
-        // --- Part 2: Build Primary 1st-Neighbor Springs (Hex Distance 1) ---
+        // --- Part 2: Build Primary 1st-Neighbor Springs ---
         var processedPairs = new HashSet<long>();
 
         foreach (CellData cellDataA in data.Values)
@@ -125,8 +153,7 @@ public static class CreatureBuilder
             }
         }
 
-        // --- Part 3: Build PRUNED 2nd-Neighbor Cross-Bracing Springs ---
-        // Generates cross-bracing ONLY across direct 2-hop pivot spokes (cuts redundant springs by 50%!)
+        // --- Part 3: Build 2nd-Neighbor Cross-Bracing Springs ---
         foreach (var cellB_Data in data.Values)
         {
             PhysicsCell cellB = physicsCells[cellB_Data.HexPosition];
@@ -147,7 +174,6 @@ public static class CreatureBuilder
                     PhysicsCell cellA = validNeighbors[i];
                     PhysicsCell cellC = validNeighbors[j];
 
-                    // Skip if A and C are already 1st-degree neighbors
                     if (creature.AreCellsConnected(cellA.ID, cellC.ID)) continue;
 
                     long pairKey = GetPairKey(cellA.ID, cellC.ID);

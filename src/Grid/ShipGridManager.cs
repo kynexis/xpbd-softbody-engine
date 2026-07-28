@@ -5,7 +5,6 @@ using SpaceSurvival.Editor;
 using SpaceSurvival.Physics;
 using SpaceSurvival.Player;
 using SpaceSurvival.Ship;
-using SpaceSurvival.World;
 
 namespace SpaceSurvival.Grid;
 
@@ -30,7 +29,6 @@ public partial class ShipGridManager : Node2D
     private readonly SpatialGrid _spatialGrid = new SpatialGrid(24);
 
     private bool _showSDFDebug = false;
-    private PhysicsCell? _draggedCell = null;
 
     private ShipBlueprintEditor _editor = null!;
     private bool _isBuildMode = false;
@@ -126,10 +124,9 @@ public partial class ShipGridManager : Node2D
     private void CreateTileMapLayer()
     {
         _tileMap = new TileMapLayer { Name = "ShipTileMap" };
-        
         _tileMap.Material = null;
 
-        var texture = CreatePlaceholderTexture(); // Or Load your Kenney PNG here!
+        var texture = CreatePlaceholderTexture();
         var tileSet = new TileSet 
         { 
             TileSize = new Vector2I((int)TileSize, (int)TileSize) 
@@ -146,23 +143,17 @@ public partial class ShipGridManager : Node2D
             Vector2I atlasCoords = new Vector2I(i, 0);
             source.CreateTile(atlasCoords);
 
-            // Alt 1 = 90° Rotation
             int alt1 = source.CreateAlternativeTile(atlasCoords);
             var data1 = source.GetTileData(atlasCoords, alt1);
-            data1.Transpose = true; 
-            data1.FlipV = true;
+            data1.Transpose = true; data1.FlipV = true;
 
-            // Alt 2 = 180° Rotation
             int alt2 = source.CreateAlternativeTile(atlasCoords);
             var data2 = source.GetTileData(atlasCoords, alt2);
-            data2.FlipH = true; 
-            data2.FlipV = true;
+            data2.FlipH = true; data2.FlipV = true;
 
-            // Alt 3 = 270° Rotation
             int alt3 = source.CreateAlternativeTile(atlasCoords);
             var data3 = source.GetTileData(atlasCoords, alt3);
-            data3.Transpose = true; 
-            data3.FlipH = true;
+            data3.Transpose = true; data3.FlipH = true;
         }
 
         tileSet.AddSource(source, 0);
@@ -233,46 +224,37 @@ public partial class ShipGridManager : Node2D
             }
         }
 
-        // Symmetrical Hardware Layout across even center line X = 16 (Col 15 & Col 16)
-        // Dual Pilot Seats
+        // Symmetrical Hardware Layout
         Grid.SetTile(halfW - 1, halfH, GridTile.CreatePilotSeat());
         Grid.SetTile(halfW, halfH, GridTile.CreatePilotSeat());
 
-        // Generators
         Grid.SetTile(halfW - 2, halfH, GridTile.CreateGenerator());
         Grid.SetTile(halfW + 1, halfH, GridTile.CreateGenerator());
 
-        // Batteries & Life Support
-        Grid.SetTile(halfW - 2, halfH + 1, GridTile.CreateBattery());     // Battery Left
-        Grid.SetTile(halfW + 1, halfH + 1, GridTile.CreateLifeSupport()); // Life Support Right
+        Grid.SetTile(halfW - 2, halfH + 1, GridTile.CreateBattery());
+        Grid.SetTile(halfW + 1, halfH + 1, GridTile.CreateLifeSupport());
 
-        // Dual Storage Containers
         Grid.SetTile(halfW - 1, halfH + 1, GridTile.CreateStorage());
         Grid.SetTile(halfW, halfH + 1, GridTile.CreateStorage());
 
-        // Dual Airlock Doors Top & Bottom
         Grid.SetTile(halfW - 1, 0, GridTile.CreateAirlock());
         Grid.SetTile(halfW, 0, GridTile.CreateAirlock());
         Grid.SetTile(halfW - 1, GridHeight - 1, GridTile.CreateAirlock());
         Grid.SetTile(halfW, GridHeight - 1, GridTile.CreateAirlock());
 
-        // Rear Main Thrusters
         Grid.SetTile(halfW - 3, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
         Grid.SetTile(halfW - 2, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
         Grid.SetTile(halfW + 1, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
         Grid.SetTile(halfW + 2, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
 
-        // Front Reverse Thrusters
         Grid.SetTile(halfW - 2, 0, GridTile.CreateThruster(rotation: 2));
         Grid.SetTile(halfW + 1, 0, GridTile.CreateThruster(rotation: 2));
 
-        // Strafe Thrusters
         Grid.SetTile(0, halfH, GridTile.CreateThruster(rotation: 3));
         Grid.SetTile(0, halfH + 1, GridTile.CreateThruster(rotation: 3));
         Grid.SetTile(GridWidth - 1, halfH, GridTile.CreateThruster(rotation: 1));
         Grid.SetTile(GridWidth - 1, halfH + 1, GridTile.CreateThruster(rotation: 1));
 
-        // Corner RCS Turning Thrusters
         Grid.SetTile(0, 0, GridTile.CreateThruster(rotation: 2));
         Grid.SetTile(GridWidth - 1, 0, GridTile.CreateThruster(rotation: 2));
         Grid.SetTile(0, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
@@ -299,7 +281,6 @@ public partial class ShipGridManager : Node2D
                 ? mapped
                 : new Vector2I(1, 0);
 
-            // Pass tile.Rotation so live ship tiles render in their rotated orientations!
             _tileMap.SetCell(cell, 0, atlasPos, alternativeTile: tile.Rotation);
         }
     }
@@ -315,7 +296,6 @@ public partial class ShipGridManager : Node2D
         _rigidBody.AddChild(creature);
         _creatures.Add(creature);
 
-        // Spawns a 91-cell organism with Heart core and Basic shell
         var blueprint = CreatureBuilder.CreateLargeBlueprint(5);
         CreatureBuilder.BuildCreatureFromData(creature, blueprint);
 
@@ -333,9 +313,9 @@ public partial class ShipGridManager : Node2D
         if (_isBuildMode || _creatures.Count == 0) return;
 
         _profTimer += (float)delta;
-        bool shouldReport = _profTimer >= 1.0f; // Print report every 1 second
+        bool shouldReport = _profTimer >= 1.0f;
 
-        // 1. Spatial Grid Registration
+        // 2. Spatial Grid Registration
         _profStopwatch.Restart();
         _spatialGrid.Clear();
         for (int c = 0; c < _creatures.Count; c++)
@@ -361,7 +341,7 @@ public partial class ShipGridManager : Node2D
         _timePhysicsIntegration = 0;
         _timeSystems = 0;
 
-        // 2. Substep Loop
+        // 3. Substep Physics Loop
         for (int s = 0; s < substeps; s++)
         {
             for (int c = 0; c < _creatures.Count; c++)
@@ -369,7 +349,11 @@ public partial class ShipGridManager : Node2D
                 var creature = _creatures[c];
                 if (creature.Cells.Count == 0) continue;
 
-                Vector2 centerOfMass = creature.GetCenterOfMass();
+                // 1. Update orientations & steering EVERY substep so rotation updates live!
+                creature.UpdateCellOrientations();
+
+                Vector2 targetPos = _player != null ? _player.Position : new Vector2(GridWidth * TileSize * 0.5f, GridHeight * TileSize * 0.5f);
+                creature.UpdateAISteering(targetPos);
 
                 _profStopwatch.Restart();
                 creature.forceManager.ApplyRadialSpringForces(creature);
@@ -380,7 +364,7 @@ public partial class ShipGridManager : Node2D
                 _timeCollisions += _profStopwatch.Elapsed.TotalMilliseconds;
 
                 _profStopwatch.Restart();
-                creature.forceManager.ApplyEnvironmentalForces(creature, SDF, TileSize);
+                creature.forceManager.ApplyEnvironmentalForces(creature, SDF, Grid, TileSize);
                 _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
 
                 _profStopwatch.Restart();
@@ -389,17 +373,17 @@ public partial class ShipGridManager : Node2D
             }
         }
 
-        // 3. Frame Updates
+        // 4. Frame Updates & Redraw
         _profStopwatch.Restart();
         for (int c = 0; c < _creatures.Count; c++)
         {
             var creature = _creatures[c];
             creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
+            creature.QueueRedraw();
         }
 
         _timeOrientations = _profStopwatch.Elapsed.TotalMilliseconds;
 
-        // Print Report
         if (shouldReport)
         {
             _profTimer = 0f;
@@ -410,26 +394,11 @@ public partial class ShipGridManager : Node2D
             GD.Print($"4. SDF Wall Forces    : {_timeSDF:F2} ms");
             GD.Print($"5. Verlet Integration : {_timePhysicsIntegration:F2} ms");
             GD.Print($"7. Orientations/Redraw: {_timeOrientations:F2} ms");
-            GD.Print(
-                $"TOTAL SUBSTEP TIME    : {(_timeSprings + _timeCollisions + _timeSDF + _timePhysicsIntegration + _timeSystems):F2} ms");
+            GD.Print($"TOTAL SUBSTEP TIME    : {(_timeSprings + _timeCollisions + _timeSDF + _timePhysicsIntegration + _timeSystems):F2} ms");
             GD.Print("=================================================");
         }
 
         QueueRedraw();
-    }
-
-    private void StepCreaturePhysics(Creature creature, float subDelta)
-    {
-        if (creature.Cells.Count == 0) return;
-
-        Vector2 centerOfMass = creature.GetCenterOfMass();
-
-        creature.forceManager.ApplyRadialSpringForces(creature);
-        creature.forceManager.ApplyCollisionForces(creature);
-        creature.forceManager.ApplyEnvironmentalForces(creature, SDF, TileSize);
-        creature.forceManager.ApplyGlobalAngularDrag(creature, centerOfMass);
-
-        creature.UpdatePhysics(subDelta);;
     }
 
     public void ToggleBuildMode()
@@ -454,14 +423,11 @@ public partial class ShipGridManager : Node2D
         }
     }
     
-    /// <summary>
-    /// Returns or creates the Inventory instance for a specific StorageContainer tile coordinate.
-    /// </summary>
     public Inventory GetStorageInventory(Vector2I coords)
     {
         if (!_storageInventories.TryGetValue(coords, out var inventory))
         {
-            inventory = new Inventory(16); // Storage Container has 16 slots
+            inventory = new Inventory(16);
             _storageInventories[coords] = inventory;
         }
         return inventory;
@@ -486,14 +452,11 @@ public partial class ShipGridManager : Node2D
             }
         }
 
-        // Power Capacity = 20 Base + 100 per Battery Tile
         MaxPowerCapacity = 20f + (batteryCount * 100f);
 
-        // Power Generation & Consumption Rates
         float powerGen = generatorCount * 15f;
         float powerDraw = lifeSupportCount * 6f;
 
-        // Check if thrusters are actively firing
         if (_player != null && _player.IsPiloting && (Input.IsKeyPressed(Key.W) || Input.IsKeyPressed(Key.S) || Input.IsKeyPressed(Key.A) || Input.IsKeyPressed(Key.D)))
         {
             powerDraw += 12f;
@@ -502,7 +465,6 @@ public partial class ShipGridManager : Node2D
         float netPowerChange = powerGen - powerDraw;
         StoredPower = Mathf.Clamp(StoredPower + netPowerChange * delta, 0f, MaxPowerCapacity);
 
-        // Life support is active ONLY if stored power > 0 AND at least 1 intact LifeSupport tile exists!
         IsLifeSupportActive = StoredPower > 0f && lifeSupportCount > 0;
     }
 
@@ -558,36 +520,6 @@ public partial class ShipGridManager : Node2D
                 return;
             }
         }
-
-        if (@event is InputEventMouseButton mouseBtn)
-        {
-            Vector2 localMouse = _tileMap.ToLocal(GetGlobalMousePosition());
-
-            if (mouseBtn.Pressed && mouseBtn.ButtonIndex == MouseButton.Left)
-            {
-                for (int c = 0; c < _creatures.Count; c++)
-                {
-                    var cells = _creatures[c].Cells;
-                    for (int i = 0; i < cells.Count; i++)
-                    {
-                        var cell = cells[i];
-
-                        // FIXED: Minimum 16px click box so small radius 2.0 cells are easy to grab
-                        float pickRadius = Mathf.Max(cell.Radius * 4f, 16f);
-
-                        if (cell.Position.DistanceTo(localMouse) < pickRadius)
-                        {
-                            _draggedCell = cell;
-                            return;
-                        }
-                    }
-                }
-            }
-            else if (!mouseBtn.Pressed)
-            {
-                _draggedCell = null;
-            }
-        }
     }
 
     public override void _Process(double delta)
@@ -629,7 +561,7 @@ public partial class ShipGridManager : Node2D
             {
                 for (int x = 0; x < GridWidth; x++)
                 {
-                    Vector2 cellCenter = new Vector2(x * TileSize, y * TileSize) + halfTile;
+                    Vector2 cellCenter = _rigidBody.ToLocal(_tileMap.ToGlobal(new Vector2(x * TileSize, y * TileSize) + halfTile));
                     float dist = SDF.GetDistance(x, y);
 
                     if (dist > 0f)
