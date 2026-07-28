@@ -15,10 +15,9 @@ public partial class Creature : Node2D
     #region Physics & Tuning Properties
 
     [ExportGroup("PBD Soft-Body Tuning")]
-    [Export] public float ShapeMatchingStiffness { get; set; } = 0.04f; // Lower = Squishy, Higher = Rigid (0.02 - 0.10)
-    [Export] public float PbdSpringStiffness { get; set; } = 0.30f;     // Spring constraint strength (0.1 - 0.5)
-    [Export] public float CellCollisionStiffness { get; set; } = 0.40f;  // Inter-cell push strength (0.1 - 0.8)
-    [Export] public float WallCollisionStiffness { get; set; } = 0.35f;  // SDF wall ejection strength (0.1 - 0.6)
+    [Export] public float PbdSpringStiffness { get; set; } = 0.30f;
+    [Export] public float CellCollisionStiffness { get; set; } = 0.40f;
+    [Export] public float WallCollisionStiffness { get; set; } = 0.35f;
 
     [ExportGroup("Locomotion & Drag")]
     [Export] public float TurnSensitivity { get; set; } = 1.0f;
@@ -50,6 +49,9 @@ public partial class Creature : Node2D
     public float SubDelta { get; private set; }
     public Team Team { get; set; } = Team.Neutral;
 
+    public float CurrentThrustInput { get; private set; }
+    public float CurrentTurnInput { get; private set; }
+
     private readonly Dictionary<int, Vector2> orientationVectorsCache = new();
 
     #endregion
@@ -73,16 +75,6 @@ public partial class Creature : Node2D
 
     public Vector2 ForwardDirection => Vector2.FromAngle(CurrentAngle);
 
-    public void UpdatePhysics(float delta)
-    {
-        SubDelta = delta;
-
-        for (int i = 0; i < cells.Count; i++)
-        {
-            cells[i].Update(delta);
-        }
-    }
-
     public void UpdateAISteering(Vector2 targetLocalPos)
     {
         if (cells.Count == 0) return;
@@ -91,7 +83,12 @@ public partial class Creature : Node2D
         Vector2 toTarget = (targetLocalPos - com);
         float distSq = toTarget.LengthSquared();
 
-        if (distSq < 400f) return;
+        if (distSq < 400f)
+        {
+            CurrentThrustInput = 0f;
+            CurrentTurnInput = 0f;
+            return;
+        }
 
         Vector2 desiredDir = toTarget.Normalized();
         Vector2 currentForward = ForwardDirection;
@@ -99,16 +96,16 @@ public partial class Creature : Node2D
         float dot = currentForward.Dot(desiredDir);
         float cross = currentForward.Cross(desiredDir);
 
-        float turnInput = Mathf.Clamp(cross * 2.5f, -1.0f, 1.0f);
-        float thrustInput = (dot > 0.5f) ? Mathf.Clamp(dot, 0.0f, 1.0f) : 0.0f;
-
-        ApplyPlayerInputForces(thrustInput, turnInput, com);
+        CurrentTurnInput = Mathf.Clamp(cross * 2.5f, -1.0f, 1.0f);
+        CurrentThrustInput = (dot > 0.5f) ? Mathf.Clamp(dot, 0.0f, 1.0f) : 0.0f;
     }
 
-    public void ApplyPlayerInputForces(float thrustInput, float turnInput, Vector2 frameCenterOfMass)
+    public void ApplySteeringForces()
     {
         if (cells.Count == 0) return;
+        if (CurrentThrustInput <= 0f && Mathf.Abs(CurrentTurnInput) <= 0.01f) return;
 
+        Vector2 com = GetCenterOfMass();
         float totalSwimForce = 0;
         float totalTurnForce = 0;
         
@@ -120,25 +117,25 @@ public partial class Creature : Node2D
         }
 
         float swimForcePerCell = totalSwimForce / cells.Count;
-        float turnForcePerCell = totalTurnForce / cells.Count;
+        float turnForcePerCell = (totalTurnForce / cells.Count) * 15f; // Scaled turn force for soft-body torque
         Vector2 creatureForward = ForwardDirection;
 
         for (int i = 0; i < cells.Count; i++)
         {
             var cell = cells[i];
 
-            if (thrustInput > 0f)
+            if (CurrentThrustInput > 0f)
             {
-                cell.ApplyForce(creatureForward * thrustInput * swimForcePerCell);
+                cell.ApplyForce(creatureForward * CurrentThrustInput * swimForcePerCell);
             }
 
-            if (Mathf.Abs(turnInput) > 0.01f)
+            if (Mathf.Abs(CurrentTurnInput) > 0.01f)
             {
-                Vector2 relativePos = cell.Position - frameCenterOfMass;
+                Vector2 relativePos = cell.Position - com;
                 if (relativePos.LengthSquared() > 0.001f)
                 {
                     Vector2 tangentialDir_CW = new Vector2(-relativePos.Y, relativePos.X).Normalized();
-                    cell.ApplyForce(tangentialDir_CW * turnInput * turnForcePerCell * TurnSensitivity * 50f);
+                    cell.ApplyForce(tangentialDir_CW * CurrentTurnInput * turnForcePerCell * TurnSensitivity);
                 }
             }
         }
@@ -220,14 +217,7 @@ public partial class Creature : Node2D
         {
             var cell = cells[i];
             Vector2 summedVector = orientationVectorsCache[cell.ID];
-            if (summedVector.LengthSquared() > 0)
-            {
-                cell.Orientation = summedVector.Normalized();
-            }
-            else
-            {
-                cell.Orientation = ForwardDirection;
-            }
+            cell.Orientation = summedVector.LengthSquared() > 0 ? summedVector.Normalized() : ForwardDirection;
         }
     }
 

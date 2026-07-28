@@ -119,7 +119,7 @@ public static class CreatureBuilder
         foreach (var cell in creature.Cells)
         {
             cell.Position = cell.LocalBlueprintPosition - blueprintCenter;
-            cell.OldPosition = cell.Position;
+            cell.PreviousPosition = cell.Position;
         }
 
         // --- Part 2: Build Primary 1st-Neighbor Springs ---

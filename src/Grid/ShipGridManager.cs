@@ -305,7 +305,7 @@ public partial class ShipGridManager : Node2D
         foreach (var cell in creature.Cells)
         {
             cell.Position += offset;
-            cell.OldPosition += offset;
+            cell.PreviousPosition += offset;
         }
     }
 
@@ -316,12 +316,17 @@ public partial class ShipGridManager : Node2D
         _profTimer += (float)delta;
         bool shouldReport = _profTimer >= 1.0f;
 
-        // 2. Spatial Grid Registration
+        // --- STEP 1: Spatial Grid & Game Logic (ONCE per frame) ---
         _profStopwatch.Restart();
         _spatialGrid.Clear();
+
         for (int c = 0; c < _creatures.Count; c++)
         {
-            var creatureCells = _creatures[c].Cells;
+            var creature = _creatures[c];
+            if (creature.Cells.Count == 0) continue;
+
+            // 1a. Register boundary surface cells in Spatial Grid
+            var creatureCells = creature.Cells;
             for (int i = 0; i < creatureCells.Count; i++)
             {
                 if (creatureCells[i].IsSurfaceCell)
@@ -329,10 +334,17 @@ public partial class ShipGridManager : Node2D
                     _spatialGrid.RegisterCell(creatureCells[i]);
                 }
             }
+
+            // 1b. Update Cell Orientations & Calculate AI Steering Target ONCE per frame
+            creature.UpdateCellOrientations();
+
+            Vector2 targetPos = _player != null ? _player.Position : new Vector2(GridWidth * TileSize * 0.5f, GridHeight * TileSize * 0.5f);
+            creature.UpdateAISteering(targetPos);
         }
 
         _timeGridClear = _profStopwatch.Elapsed.TotalMilliseconds;
 
+        // --- STEP 2: Pure Substep Physical Simulation Loop ---
         int substeps = 4;
         float subDelta = (float)delta / substeps;
 
@@ -340,24 +352,30 @@ public partial class ShipGridManager : Node2D
         _timeCollisions = 0;
         _timeSDF = 0;
         _timePhysicsIntegration = 0;
-        _timeSystems = 0;
 
-        // 3. Substep Physics Loop
         for (int s = 0; s < substeps; s++)
         {
+            // 2a. Apply Steering Forces & Velocity Prediction Step
+            _profStopwatch.Restart();
             for (int c = 0; c < _creatures.Count; c++)
             {
                 var creature = _creatures[c];
-                if (creature.Cells.Count == 0) continue;
+                creature.ApplySteeringForces(); // Continuous steering force application per substep
 
-                // 1. Update orientations & steering EVERY substep so rotation updates live!
-                creature.UpdateCellOrientations();
+                for (int i = 0; i < creature.Cells.Count; i++)
+                {
+                    creature.Cells[i].IntegrateVelocity(subDelta);
+                }
+            }
+            _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
 
-                Vector2 targetPos = _player != null ? _player.Position : new Vector2(GridWidth * TileSize * 0.5f, GridHeight * TileSize * 0.5f);
-                creature.UpdateAISteering(targetPos);
+            // 2b. XPBD Constraint Solver Passes (Modify Positions Directly)
+            for (int c = 0; c < _creatures.Count; c++)
+            {
+                var creature = _creatures[c];
 
                 _profStopwatch.Restart();
-                creature.forceManager.ApplyRadialSpringForces(creature);
+                creature.forceManager.ApplyRadialSpringForces(creature, subDelta);
                 _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
 
                 _profStopwatch.Restart();
@@ -367,14 +385,20 @@ public partial class ShipGridManager : Node2D
                 _profStopwatch.Restart();
                 creature.forceManager.ApplyEnvironmentalForces(creature, SDF, Grid, TileSize);
                 _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
+            }
 
-                _profStopwatch.Restart();
-                creature.UpdatePhysics(subDelta);
-                _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
+            // 2c. Derive Post-Constraint Velocities
+            for (int c = 0; c < _creatures.Count; c++)
+            {
+                var creature = _creatures[c];
+                for (int i = 0; i < creature.Cells.Count; i++)
+                {
+                    creature.Cells[i].UpdateVelocityFromPosition(subDelta);
+                }
             }
         }
 
-        // 4. Frame Updates & Redraw
+        // --- STEP 3: System Updates & Redraw ---
         _profStopwatch.Restart();
         for (int c = 0; c < _creatures.Count; c++)
         {
@@ -388,14 +412,14 @@ public partial class ShipGridManager : Node2D
         if (shouldReport)
         {
             _profTimer = 0f;
-            GD.Print($"=== PHYSICS PROFILER ({_creatures.Count} Creatures | {_creatures.Count * 91} Cells) ===");
-            GD.Print($"1. Spatial Grid Setup : {_timeGridClear:F2} ms");
-            GD.Print($"2. Radial Springs     : {_timeSprings:F2} ms");
-            GD.Print($"3. Inter-Collisions   : {_timeCollisions:F2} ms");
-            GD.Print($"4. SDF Wall Forces    : {_timeSDF:F2} ms");
-            GD.Print($"5. Verlet Integration : {_timePhysicsIntegration:F2} ms");
-            GD.Print($"7. Orientations/Redraw: {_timeOrientations:F2} ms");
-            GD.Print($"TOTAL SUBSTEP TIME    : {(_timeSprings + _timeCollisions + _timeSDF + _timePhysicsIntegration + _timeSystems):F2} ms");
+            GD.Print($"=== XPBD PHYSICS PROFILER ({_creatures.Count} Creatures | {_creatures.Count * 91} Cells) ===");
+            GD.Print($"1. Setup & Steering    : {_timeGridClear:F2} ms");
+            GD.Print($"2. XPBD Radial Springs : {_timeSprings:F2} ms");
+            GD.Print($"3. Inter-Collisions    : {_timeCollisions:F2} ms");
+            GD.Print($"4. SDF Wall Forces     : {_timeSDF:F2} ms");
+            GD.Print($"5. Velocity Prediction : {_timePhysicsIntegration:F2} ms");
+            GD.Print($"6. Frame Systems/Draw  : {_timeOrientations:F2} ms");
+            GD.Print($"TOTAL SUBSTEP SIM TIME : {(_timeSprings + _timeCollisions + _timeSDF + _timePhysicsIntegration):F2} ms");
             GD.Print("=================================================");
         }
 
