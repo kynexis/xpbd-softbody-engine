@@ -6,24 +6,31 @@ namespace SpaceSurvival.Physics;
 public class CreatureForceManager
 {
     /// <summary>
-    /// Applies SDF wall collisions using Creature.WallCollisionStiffness.
+    /// Two-Pass Group Wall Solver:
+    /// Pass 1 shifts the ENTIRE creature away from the wall (0 shear / no folding!).
+    /// Pass 2 applies gentle local surface squish for organic deformation.
     /// </summary>
     public void ApplyEnvironmentalForces(Creature creature, ShipSDFData sdf, ShipGridData grid, float tileSize)
     {
-        float wallStiffness = creature.WallCollisionStiffness;
+        var cells = creature.Cells;
+        if (cells.Count == 0) return;
 
-        foreach (var cell in creature.Cells)
+        float maxOverlap = 0f;
+        Vector2 primaryNormal = Vector2.Zero;
+        int collidingCellCount = 0;
+
+        // --- Pass 1: Detect Wall Collisions & Measure Group Penetration ---
+        foreach (var cell in cells)
         {
             int gx = Mathf.FloorToInt(cell.Position.X / tileSize);
             int gy = Mathf.FloorToInt(cell.Position.Y / tileSize);
 
             bool isInsideSolidTile = gx >= 0 && gx < sdf.Width && gy >= 0 && gy < sdf.Height && grid.GetTile(gx, gy).IsSolid;
-            float distanceInTiles = sdf.GetDistance(gx, gy);
-            float distanceInPixels = distanceInTiles * tileSize;
+            float distanceInPixels = sdf.GetInterpolatedDistance(cell.Position, tileSize);
 
             if (isInsideSolidTile || distanceInPixels < cell.Radius)
             {
-                Vector2 normal = sdf.GetGradient(gx, gy);
+                Vector2 normal = sdf.GetInterpolatedGradient(cell.Position, tileSize);
 
                 if (normal.LengthSquared() < 0.001f)
                 {
@@ -39,18 +46,61 @@ public class CreatureForceManager
 
                 if (overlap > 0f)
                 {
-                    Vector2 correction = normal * overlap * wallStiffness;
-                    
-                    cell.Position += correction;
-                    cell.OldPosition += correction;
-
-                    Vector2 velocity = cell.Position - cell.OldPosition;
-                    float normalVel = velocity.Dot(normal);
-                    if (normalVel < 0f)
+                    collidingCellCount++;
+                    if (overlap > maxOverlap)
                     {
-                        velocity -= normal * normalVel * 0.8f;
-                        cell.OldPosition = cell.Position - velocity;
+                        maxOverlap = overlap;
+                        primaryNormal = normal;
                     }
+                    else
+                    {
+                        primaryNormal += normal;
+                    }
+                }
+            }
+        }
+
+        // --- Pass 2: Apply Group Shift to ALL Cells (Prevents Folding Completely!) ---
+        if (collidingCellCount > 0 && primaryNormal.LengthSquared() > 0.001f)
+        {
+            primaryNormal = primaryNormal.Normalized();
+
+            // Move the entire organism as a unified body away from the wall
+            Vector2 groupCorrection = primaryNormal * maxOverlap * 0.6f;
+
+            for (int i = 0; i < cells.Count; i++)
+            {
+                var cell = cells[i];
+                cell.Position += groupCorrection;
+                cell.OldPosition += groupCorrection;
+
+                // Cancel inward velocity toward the wall for all cells
+                Vector2 velocity = cell.Position - cell.OldPosition;
+                float normalVel = velocity.Dot(primaryNormal);
+                if (normalVel < 0f)
+                {
+                    velocity -= primaryNormal * normalVel;
+                    cell.OldPosition = cell.Position - velocity;
+                }
+            }
+        }
+
+        // --- Pass 3: Local Surface Squish (Organic Deformation) & Drag ---
+        foreach (var cell in cells)
+        {
+            float distanceInPixels = sdf.GetInterpolatedDistance(cell.Position, tileSize);
+
+            if (distanceInPixels < cell.Radius)
+            {
+                Vector2 normal = sdf.GetInterpolatedGradient(cell.Position, tileSize);
+                float overlap = cell.Radius - distanceInPixels;
+
+                if (overlap > 0f && normal.LengthSquared() > 0.001f)
+                {
+                    // Gentle local squish for soft surface deformation
+                    Vector2 localCorrection = normal * overlap * 0.25f;
+                    cell.Position += localCorrection;
+                    cell.OldPosition += localCorrection;
                 }
             }
 
@@ -68,7 +118,7 @@ public class CreatureForceManager
     }
 
     /// <summary>
-    /// Energy-Conserving PBD Distance + Shape Matching Solver with Kinetic Damping.
+    /// PBD Distance + Shape Matching Solver for soft-body squishiness.
     /// </summary>
     public void ApplyRadialSpringForces(Creature creature)
     {
@@ -78,7 +128,7 @@ public class CreatureForceManager
 
         float globalPbdStiffness = creature.PbdSpringStiffness;
 
-        // --- Pass 1: Energy-Conserving PBD Distance Constraints ---
+        // Pass 1: PBD Distance Constraints
         for (int i = 0; i < springs.Count; i++)
         {
             var spring = springs[i];
@@ -88,7 +138,7 @@ public class CreatureForceManager
             Vector2 axis = cellA.Position - cellB.Position;
             float currentLength = axis.Length();
 
-            if (currentLength > 0.0001f)
+            if (currentLength > 0.01f)
             {
                 float displacement = currentLength - spring.RestingLength;
                 Vector2 direction = axis / currentLength;
@@ -104,7 +154,6 @@ public class CreatureForceManager
 
                     Vector2 deltaPos = direction * displacement * effectivePbdStrength;
 
-                    // Exact 1:1 shift on both Position and OldPosition preserves true velocity without injecting energy!
                     cellA.Position -= deltaPos * (wA / wSum);
                     cellB.Position += deltaPos * (wB / wSum);
 
@@ -114,7 +163,7 @@ public class CreatureForceManager
             }
         }
 
-        // --- Pass 2: PBD Shape Matching & Kinetic Energy Damping ---
+        // Pass 2: Soft Shape Matching Memory
         Vector2 com = creature.GetCenterOfMass();
         float currentAngle = creature.CurrentAngle;
         float shapeStiffness = creature.ShapeMatchingStiffness;
@@ -123,22 +172,14 @@ public class CreatureForceManager
         {
             var cell = cells[i];
 
-            // Shape matching goal position
             Vector2 goalPos = com + cell.LocalBlueprintPosition.Rotated(currentAngle);
             Vector2 shapeCorrection = (goalPos - cell.Position) * shapeStiffness;
 
             cell.Position += shapeCorrection;
             cell.OldPosition += shapeCorrection;
-
-            // Kinetic energy decay (Dampens collision shockwaves so vibration stops smoothly!)
-            Vector2 velocity = cell.Position - cell.OldPosition;
-            cell.OldPosition = cell.Position - (velocity * 0.96f);
         }
     }
 
-    /// <summary>
-    /// Inter-cell collisions using Creature.CellCollisionStiffness.
-    /// </summary>
     public void ApplyCollisionForces(Creature creature)
     {
         float collisionStiffness = creature.CellCollisionStiffness;

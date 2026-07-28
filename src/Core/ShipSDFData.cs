@@ -3,10 +3,6 @@ using Godot;
 
 namespace SpaceSurvival.Core;
 
-/// <summary>
-/// Fast, zero-allocation Signed Distance Field (SDF) with corner smoothing.
-/// Stores distance (in tile units) to the nearest solid/hull tile.
-/// </summary>
 public class ShipSDFData
 {
     public int Width { get; }
@@ -28,6 +24,49 @@ public class ShipSDFData
         x = Math.Clamp(x, 0, Width - 1);
         y = Math.Clamp(y, 0, Height - 1);
         return _distances[GetIndex(x, y)];
+    }
+
+    /// <summary>
+    /// Smooth continuous sub-pixel distance to nearest solid wall in pixel units.
+    /// Eliminates tile-boundary threshold jumps and wall flickering!
+    /// </summary>
+    public float GetInterpolatedDistance(Vector2 pos, float tileSize)
+    {
+        float tx = (pos.X / tileSize) - 0.5f;
+        float ty = (pos.Y / tileSize) - 0.5f;
+
+        int x0 = Mathf.FloorToInt(tx);
+        int y0 = Mathf.FloorToInt(ty);
+        int x1 = x0 + 1;
+        int y1 = y0 + 1;
+
+        float fx = tx - x0;
+        float fy = ty - y0;
+
+        float d00 = GetDistance(x0, y0);
+        float d10 = GetDistance(x1, y0);
+        float d01 = GetDistance(x0, y1);
+        float d11 = GetDistance(x1, y1);
+
+        float top = Mathf.Lerp(d00, d10, fx);
+        float bottom = Mathf.Lerp(d01, d11, fx);
+
+        return Mathf.Lerp(top, bottom, fy) * tileSize;
+    }
+
+    /// <summary>
+    /// Smooth continuous gradient pointing away from solid walls at any float coordinate.
+    /// </summary>
+    public Vector2 GetInterpolatedGradient(Vector2 pos, float tileSize)
+    {
+        float eps = 1.0f; // 1 pixel sample offset
+        float dRight = GetInterpolatedDistance(pos + new Vector2(eps, 0), tileSize);
+        float dLeft  = GetInterpolatedDistance(pos - new Vector2(eps, 0), tileSize);
+        float dDown  = GetInterpolatedDistance(pos + new Vector2(0, eps), tileSize);
+        float dUp    = GetInterpolatedDistance(pos - new Vector2(0, eps), tileSize);
+
+        Vector2 grad = new Vector2(dRight - dLeft, dDown - dUp);
+        return grad.LengthSquared() > 0.0001f ? grad.Normalized() : Vector2.Zero;
     }
 
     public Vector2 GetGradient(int x, int y)
@@ -53,7 +92,7 @@ public class ShipSDFData
         int minY = Math.Max(0, originY - searchRadius);
         int maxY = Math.Min(Height - 1, originY + searchRadius);
 
-        const float cornerRadius = 0.15f; // ~2.4px corner bevel/rounding for smooth corner bouncing
+        const float cornerRadius = 0.15f; // ~2.4px corner bevel
 
         for (int y = minY; y <= maxY; y++)
         {
@@ -90,8 +129,6 @@ public class ShipSDFData
                 }
 
                 float exactDist = minSqDist == float.MaxValue ? maxRadius : MathF.Sqrt(minSqDist);
-                
-                // Smooth sharp 90° block corners into gentle circular arcs
                 _distances[index] = MathF.Max(0f, exactDist - cornerRadius);
             }
         }
