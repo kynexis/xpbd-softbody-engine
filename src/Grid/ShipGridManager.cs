@@ -126,9 +126,14 @@ public partial class ShipGridManager : Node2D
     private void CreateTileMapLayer()
     {
         _tileMap = new TileMapLayer { Name = "ShipTileMap" };
+        
+        _tileMap.Material = null;
 
-        var texture = CreatePlaceholderTexture();
-        var tileSet = new TileSet { TileSize = new Vector2I((int)TileSize, (int)TileSize) };
+        var texture = CreatePlaceholderTexture(); // Or Load your Kenney PNG here!
+        var tileSet = new TileSet 
+        { 
+            TileSize = new Vector2I((int)TileSize, (int)TileSize) 
+        };
 
         var source = new TileSetAtlasSource
         {
@@ -210,8 +215,8 @@ public partial class ShipGridManager : Node2D
 
     private void BuildInitialLayout()
     {
-        int halfW = GridWidth / 2;
-        int halfH = GridHeight / 2;
+        int halfW = GridWidth / 2; // 16
+        int halfH = GridHeight / 2; // 16
         int hullThickness = 2;
 
         for (int y = 0; y < GridHeight; y++)
@@ -228,33 +233,42 @@ public partial class ShipGridManager : Node2D
             }
         }
 
-        // Hardware Layout: Cockpit, Generators, Battery, Life Support & Storage
+        // Symmetrical Hardware Layout across even center line X = 16 (Col 15 & Col 16)
+        // Dual Pilot Seats
+        Grid.SetTile(halfW - 1, halfH, GridTile.CreatePilotSeat());
         Grid.SetTile(halfW, halfH, GridTile.CreatePilotSeat());
-        Grid.SetTile(halfW - 1, halfH, GridTile.CreateGenerator());
-        Grid.SetTile(halfW + 1, halfH, GridTile.CreateGenerator());
-        Grid.SetTile(halfW - 1, halfH + 1, GridTile.CreateBattery());     // Green Battery
-        Grid.SetTile(halfW + 1, halfH + 1, GridTile.CreateLifeSupport()); // Blue Life Support
-        Grid.SetTile(halfW, halfH + 2, GridTile.CreateStorage());
 
-        // Airlock Doors on Top & Bottom Hull
+        // Generators
+        Grid.SetTile(halfW - 2, halfH, GridTile.CreateGenerator());
+        Grid.SetTile(halfW + 1, halfH, GridTile.CreateGenerator());
+
+        // Batteries & Life Support
+        Grid.SetTile(halfW - 2, halfH + 1, GridTile.CreateBattery());     // Battery Left
+        Grid.SetTile(halfW + 1, halfH + 1, GridTile.CreateLifeSupport()); // Life Support Right
+
+        // Dual Storage Containers
+        Grid.SetTile(halfW - 1, halfH + 1, GridTile.CreateStorage());
+        Grid.SetTile(halfW, halfH + 1, GridTile.CreateStorage());
+
+        // Dual Airlock Doors Top & Bottom
+        Grid.SetTile(halfW - 1, 0, GridTile.CreateAirlock());
         Grid.SetTile(halfW, 0, GridTile.CreateAirlock());
+        Grid.SetTile(halfW - 1, GridHeight - 1, GridTile.CreateAirlock());
         Grid.SetTile(halfW, GridHeight - 1, GridTile.CreateAirlock());
 
-        // Rear Main Thrusters (Rotation 0 = Facing Down/South -> Pushes Forward)
+        // Rear Main Thrusters
+        Grid.SetTile(halfW - 3, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
         Grid.SetTile(halfW - 2, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
-        Grid.SetTile(halfW - 1, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
         Grid.SetTile(halfW + 1, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
         Grid.SetTile(halfW + 2, GridHeight - 1, GridTile.CreateThruster(rotation: 0));
 
-        // Front Reverse Thrusters (Rotation 2 = Facing Up/North -> Pushes Reverse)
-        Grid.SetTile(halfW - 1, 0, GridTile.CreateThruster(rotation: 2));
+        // Front Reverse Thrusters
+        Grid.SetTile(halfW - 2, 0, GridTile.CreateThruster(rotation: 2));
         Grid.SetTile(halfW + 1, 0, GridTile.CreateThruster(rotation: 2));
 
-        // Left Strafe Thrusters (Rotation 3 = Facing Left/West -> Pushes Right)
+        // Strafe Thrusters
         Grid.SetTile(0, halfH, GridTile.CreateThruster(rotation: 3));
         Grid.SetTile(0, halfH + 1, GridTile.CreateThruster(rotation: 3));
-
-        // Right Strafe Thrusters (Rotation 1 = Facing Right/East -> Pushes Left)
         Grid.SetTile(GridWidth - 1, halfH, GridTile.CreateThruster(rotation: 1));
         Grid.SetTile(GridWidth - 1, halfH + 1, GridTile.CreateThruster(rotation: 1));
 

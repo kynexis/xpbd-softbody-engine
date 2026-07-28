@@ -61,6 +61,8 @@ public partial class ShipBlueprintEditor : Node2D
     private void CreateTileMapLayer()
     {
         _tileMap = new TileMapLayer { Name = "EditorTileMap" };
+        
+        _tileMap.Material = null;
 
         var texture = CreatePlaceholderTexture();
         var tileSet = new TileSet { TileSize = new Vector2I((int)TileSize, (int)TileSize) };
