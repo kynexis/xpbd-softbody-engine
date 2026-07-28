@@ -1,4 +1,3 @@
-using System.Threading.Tasks;
 using Godot;
 using SpaceSurvival.Core;
 
@@ -6,20 +5,19 @@ namespace SpaceSurvival.Physics;
 
 public class CreatureForceManager
 {
-    private const float MAX_INTERNAL_REPULSION_FORCE = 500f;
-
     /// <summary>
-    /// Applies SDF wall collisions using position correction while preserving true cell velocity.
+    /// Applies SDF wall collisions using Creature.WallCollisionStiffness.
     /// </summary>
     public void ApplyEnvironmentalForces(Creature creature, ShipSDFData sdf, ShipGridData grid, float tileSize)
     {
+        float wallStiffness = creature.WallCollisionStiffness;
+
         foreach (var cell in creature.Cells)
         {
             int gx = Mathf.FloorToInt(cell.Position.X / tileSize);
             int gy = Mathf.FloorToInt(cell.Position.Y / tileSize);
 
-            bool isInsideSolidTile =
-                gx >= 0 && gx < sdf.Width && gy >= 0 && gy < sdf.Height && grid.GetTile(gx, gy).IsSolid;
+            bool isInsideSolidTile = gx >= 0 && gx < sdf.Width && gy >= 0 && gy < sdf.Height && grid.GetTile(gx, gy).IsSolid;
             float distanceInTiles = sdf.GetDistance(gx, gy);
             float distanceInPixels = distanceInTiles * tileSize;
 
@@ -35,14 +33,14 @@ public class CreatureForceManager
                     else normal = normal.Normalized();
                 }
 
-                float overlap = isInsideSolidTile
-                    ? (cell.Radius + (tileSize * 0.5f))
+                float overlap = isInsideSolidTile 
+                    ? (cell.Radius + (tileSize * 0.5f)) 
                     : (cell.Radius - distanceInPixels);
 
                 if (overlap > 0f)
                 {
-                    Vector2 correction = normal * overlap * 0.4f;
-
+                    Vector2 correction = normal * overlap * wallStiffness;
+                    
                     cell.Position += correction;
                     cell.OldPosition += correction;
 
@@ -56,7 +54,7 @@ public class CreatureForceManager
                 }
             }
 
-            // Drag
+            // Fluid Drag
             Vector2 dragVelocity = cell.Position - cell.OldPosition;
             if (dragVelocity.LengthSquared() > 0)
             {
@@ -70,7 +68,7 @@ public class CreatureForceManager
     }
 
     /// <summary>
-    /// Pure PBD Distance + Shape Matching Solver with Anti-Compression Floor.
+    /// Energy-Conserving PBD Distance + Shape Matching Solver with Kinetic Damping.
     /// </summary>
     public void ApplyRadialSpringForces(Creature creature)
     {
@@ -78,7 +76,9 @@ public class CreatureForceManager
         var springs = creature.Springs;
         if (cells.Count == 0) return;
 
-        // --- Pass 1: PBD Distance Constraints with Compression Floor ---
+        float globalPbdStiffness = creature.PbdSpringStiffness;
+
+        // --- Pass 1: Energy-Conserving PBD Distance Constraints ---
         for (int i = 0; i < springs.Count; i++)
         {
             var spring = springs[i];
@@ -93,57 +93,60 @@ public class CreatureForceManager
                 float displacement = currentLength - spring.RestingLength;
                 Vector2 direction = axis / currentLength;
 
-                // Anti-compression floor: Squeezing below 80% rest length applies 3x stiffer push
-                if (displacement < -spring.RestingLength * 0.2f)
-                {
-                    displacement *= 2.5f;
-                }
-
                 float wA = 1f / cellA.Mass;
                 float wB = 1f / cellB.Mass;
                 float wSum = wA + wB;
 
                 if (wSum > 0f)
                 {
-                    Vector2 deltaPos = direction * displacement * 0.35f;
+                    float normStiffness = Mathf.Clamp(spring.BaseStiffness / 600f, 0.5f, 2.0f);
+                    float effectivePbdStrength = globalPbdStiffness * normStiffness;
 
+                    Vector2 deltaPos = direction * displacement * effectivePbdStrength;
+
+                    // Exact 1:1 shift on both Position and OldPosition preserves true velocity without injecting energy!
                     cellA.Position -= deltaPos * (wA / wSum);
                     cellB.Position += deltaPos * (wB / wSum);
 
-                    cellA.OldPosition -= deltaPos * (wA / wSum) * 0.5f;
-                    cellB.OldPosition += deltaPos * (wB / wSum) * 0.5f;
+                    cellA.OldPosition -= deltaPos * (wA / wSum);
+                    cellB.OldPosition += deltaPos * (wB / wSum);
                 }
             }
         }
 
-        // --- Pass 2: Stronger Shape Matching Memory (0.18f stiffness) ---
+        // --- Pass 2: PBD Shape Matching & Kinetic Energy Damping ---
         Vector2 com = creature.GetCenterOfMass();
         float currentAngle = creature.CurrentAngle;
+        float shapeStiffness = creature.ShapeMatchingStiffness;
 
         for (int i = 0; i < cells.Count; i++)
         {
             var cell = cells[i];
 
-            // Ideal blueprint goal position
+            // Shape matching goal position
             Vector2 goalPos = com + cell.LocalBlueprintPosition.Rotated(currentAngle);
+            Vector2 shapeCorrection = (goalPos - cell.Position) * shapeStiffness;
 
-            // Pull cell toward goal position
-            Vector2 shapeCorrection = (goalPos - cell.Position) * 0.18f;
             cell.Position += shapeCorrection;
             cell.OldPosition += shapeCorrection;
+
+            // Kinetic energy decay (Dampens collision shockwaves so vibration stops smoothly!)
+            Vector2 velocity = cell.Position - cell.OldPosition;
+            cell.OldPosition = cell.Position - (velocity * 0.96f);
         }
     }
 
     /// <summary>
-    /// Fast inter-cell collisions running across the 2-ring surface shell.
+    /// Inter-cell collisions using Creature.CellCollisionStiffness.
     /// </summary>
     public void ApplyCollisionForces(Creature creature)
     {
+        float collisionStiffness = creature.CellCollisionStiffness;
+
         for (int i = 0; i < creature.Cells.Count; i++)
         {
             var cellA = creature.Cells[i];
 
-            // Fast filter: Only run for 2-ring surface shell cells!
             if (!cellA.IsSurfaceCell) continue;
 
             var nearbyCells = creature.CollisionGrid.GetNearbyCells(cellA);
@@ -169,7 +172,7 @@ public class CreatureForceManager
                     Vector2 direction = axis / distance;
                     float overlap = minDistance - distance;
 
-                    Vector2 correction = direction * overlap * 0.5f;
+                    Vector2 correction = direction * overlap * collisionStiffness;
                     cellA.Position += correction;
                     cellB.Position -= correction;
 

@@ -14,35 +14,27 @@ public partial class Creature : Node2D
 {
     #region Physics & Tuning Properties
 
-    [ExportGroup("Physics Properties")]
-    [Export] public float Gravity { get; set; }
-    [Export] public int PhysicsSubsteps { get; set; } = 4;
-    [Export] public int CollisionSolverIterations { get; set; } = 1;
+    [ExportGroup("PBD Soft-Body Tuning")]
+    [Export] public float ShapeMatchingStiffness { get; set; } = 0.04f; // Lower = Squishy, Higher = Rigid (0.02 - 0.10)
+    [Export] public float PbdSpringStiffness { get; set; } = 0.30f;     // Spring constraint strength (0.1 - 0.5)
+    [Export] public float CellCollisionStiffness { get; set; } = 0.40f;  // Inter-cell push strength (0.1 - 0.8)
+    [Export] public float WallCollisionStiffness { get; set; } = 0.35f;  // SDF wall ejection strength (0.1 - 0.6)
+
+    [ExportGroup("Locomotion & Drag")]
     [Export] public float TurnSensitivity { get; set; } = 1.0f;
-    [Export] public float RepulsionStrength { get; set; } = 30.0f;
-    [Export] public float WallRepulsionStrength { get; set; } = 2000.0f;
-    [Export] public float WallDamping { get; set; } = 1500.0f;
-    [Export] public float SpringDamping { get; set; } = 1000.0f;
-    [Export] public float AngularSpringDamping { get; set; } = 700.0f;
-    [Export] public float AngularDrag { get; set; } = 50f;
-
-    #endregion
-
-    #region Core State & Managers
+    [Export] public float GlobalSwimSpeedMultiplier { get; set; } = 1.0f;
+    [Export] public float GlobalTurnSpeedMultiplier { get; set; } = 1.0f;
+    [Export] public float GlobalDragMultiplier { get; set; } = 1.0f;
 
     [ExportGroup("Global Property Multipliers")]
     [Export] public float GlobalMassMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalRadiusMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalStiffnessMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalUnbendMultiplier { get; set; } = 1.0f;
-    [Export] public float GlobalSwimSpeedMultiplier { get; set; } = 1.0f;
-    [Export] public float GlobalTurnSpeedMultiplier { get; set; } = 1.0f;
-    [Export] public float GlobalDragMultiplier { get; set; } = 1.0f;
 
     [ExportGroup("Debug Toggles")]
     [Export] public bool DebugDrawCellOrientations { get; set; }
     [Export] public bool DebugDrawRadialSprings { get; set; }
-    [Export] public bool DebugDrawAngularSprings { get; set; }
 
     private readonly List<PhysicsCell> cells = new();
     private readonly List<PhysicsSpring> springs = new();
@@ -55,13 +47,7 @@ public partial class Creature : Node2D
     public HashSet<PhysicsCell> CellSet => cellSet;
     private readonly HashSet<long> connectedCellPairs = new();
 
-    private readonly List<PhysicsCell> debrisCells = new();
-    public List<PhysicsSpring> RadialSpringsToBreak { get; } = new();
-    public List<PhysicsCell> DebrisCells => debrisCells;
-
     public float SubDelta { get; private set; }
-    public float AverageSeekerTurnSpeed { get; set; } = 0.0f;
-    public int SeekerCellCount { get; set; } = 0;
     public Team Team { get; set; } = Team.Neutral;
 
     private readonly Dictionary<int, Vector2> orientationVectorsCache = new();
@@ -95,16 +81,8 @@ public partial class Creature : Node2D
         {
             cells[i].Update(delta);
         }
-
-        for (int i = 0; i < debrisCells.Count; i++)
-        {
-            debrisCells[i].Update(delta);
-        }
     }
-    
-    /// <summary>
-    /// Autonomous AI locomotion steering towards a target world position using normalized cell forces.
-    /// </summary>
+
     public void UpdateAISteering(Vector2 targetLocalPos)
     {
         if (cells.Count == 0) return;
@@ -113,7 +91,7 @@ public partial class Creature : Node2D
         Vector2 toTarget = (targetLocalPos - com);
         float distSq = toTarget.LengthSquared();
 
-        if (distSq < 400f) return; // Arrived at target (within 20px)
+        if (distSq < 400f) return;
 
         Vector2 desiredDir = toTarget.Normalized();
         Vector2 currentForward = ForwardDirection;
@@ -121,10 +99,7 @@ public partial class Creature : Node2D
         float dot = currentForward.Dot(desiredDir);
         float cross = currentForward.Cross(desiredDir);
 
-        // Proportional Turn: Scale turning down smoothly as heading aligns to prevent overshoot
         float turnInput = Mathf.Clamp(cross * 2.5f, -1.0f, 1.0f);
-        
-        // Thrust Input: Only fire forward thrusters/cilia when facing generally toward target (within ~60 deg)
         float thrustInput = (dot > 0.5f) ? Mathf.Clamp(dot, 0.0f, 1.0f) : 0.0f;
 
         ApplyPlayerInputForces(thrustInput, turnInput, com);
@@ -152,19 +127,16 @@ public partial class Creature : Node2D
         {
             var cell = cells[i];
 
-            // 1. Forward Thrust
             if (thrustInput > 0f)
             {
                 cell.ApplyForce(creatureForward * thrustInput * swimForcePerCell);
             }
 
-            // 2. Rotational Torque (Normalized tangential vector prevents tearing!)
             if (Mathf.Abs(turnInput) > 0.01f)
             {
                 Vector2 relativePos = cell.Position - frameCenterOfMass;
                 if (relativePos.LengthSquared() > 0.001f)
                 {
-                    // Clockwise perpendicular vector, normalized to prevent distance scaling bias
                     Vector2 tangentialDir_CW = new Vector2(-relativePos.Y, relativePos.X).Normalized();
                     cell.ApplyForce(tangentialDir_CW * turnInput * turnForcePerCell * TurnSensitivity * 50f);
                 }
@@ -258,36 +230,6 @@ public partial class Creature : Node2D
             }
         }
     }
-    
-    public void SetSprings(List<PhysicsSpring> newRadial)
-    {
-        springs.Clear();
-        springs.AddRange(newRadial);
-    }
-
-    public void RebuildConnectedCellPairs()
-    {
-        connectedCellPairs.Clear();
-
-        for (int i = 0; i < springs.Count; i++)
-        {
-            var spring = springs[i];
-            long pairKey = GetPairKey(spring.CellA.ID, spring.CellB.ID);
-            connectedCellPairs.Add(pairKey);
-        }
-    }
-
-    public Dictionary<Vector2I, CellData> GetBlueprint()
-    {
-        var blueprint = new Dictionary<Vector2I, CellData>();
-        for (int i = 0; i < cells.Count; i++)
-        {
-            var cell = cells[i];
-            var cellData = new CellData(cell.HexPosition, cell.Type);
-            blueprint[cell.HexPosition] = cellData;
-        }
-        return blueprint;
-    }
 
     private static long GetPairKey(int idA, int idB)
     {
@@ -303,26 +245,12 @@ public partial class Creature : Node2D
             var cell = cells[i];
             Color baseColor = CellProperties.Properties[cell.Type].DrawColor;
             Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * cell.Health, baseColor.V, baseColor.A);
-            Color finalColor = healthColor;
 
-            if (cell.Poison > 0.01f)
-            {
-                float pulse = (Mathf.Sin(Time.GetTicksMsec() * 0.005f) + 1.0f) / 2.0f;
-                float poisonBlendFactor = Mathf.Lerp(0.3f, 0.7f, pulse) * Mathf.Clamp(cell.Poison, 0, 1);
-                finalColor = healthColor.Lerp(Colors.LawnGreen, poisonBlendFactor);
-            }
-
-            DrawCircle(cell.Position, cell.Radius, finalColor);
+            DrawCircle(cell.Position, cell.Radius, healthColor);
 
             Vector2 lightDirection = new Vector2(-0.3f, -0.3f).Normalized();
             Vector2 highlightPos = cell.Position + lightDirection * cell.Radius * 0.4f;
-            float highlightRadius = cell.Radius * 0.3f;
-            DrawCircle(highlightPos, highlightRadius, new Color(1f, 1f, 1f, 0.4f));
-        }
-
-        for (int i = 0; i < debrisCells.Count; i++)
-        {
-            DrawCircle(debrisCells[i].Position, debrisCells[i].Radius, Colors.DarkGray);
+            DrawCircle(highlightPos, cell.Radius * 0.3f, new Color(1f, 1f, 1f, 0.4f));
         }
 
         if (DebugDrawRadialSprings)
@@ -348,18 +276,6 @@ public partial class Creature : Node2D
                 Vector2 endPoint = cell.Position + cell.Orientation * (cell.Radius * 1.5f);
                 DrawLine(cell.Position, endPoint, Colors.Magenta, 0.15f);
             }
-        }
-
-        if (systemsManager.LastLightningBolt.HasValue)
-        {
-            var (start, end) = systemsManager.LastLightningBolt.Value;
-            DrawLine(start, end, Colors.Yellow, 2.0f);
-        }
-
-        if (cells.Count > 0)
-        {
-            Vector2 centerOfMass = GetCenterOfMass();
-            DrawLine(centerOfMass, centerOfMass + ForwardDirection * 5.0f, Colors.Red, 0.25f);
         }
     }
 }

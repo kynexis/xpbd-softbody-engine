@@ -289,6 +289,7 @@ public partial class ShipGridManager : Node2D
     {
         var creature = new Creature
         {
+            Name = $"Creature_{_creatures.Count}",
             CollisionGrid = _spatialGrid,
             Team = Team.Enemy
         };
