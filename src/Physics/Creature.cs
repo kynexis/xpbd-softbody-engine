@@ -59,8 +59,8 @@ public partial class Creature : Node2D
 
     #endregion
 
-    public float CurrentAngle => unifiedAngle;
-    public Vector2 ForwardDirection => Vector2.FromAngle(unifiedAngle);
+    public float CurrentAngle => unifiedAngle - Mathf.Pi / 2f;
+    public Vector2 ForwardDirection => Vector2.FromAngle(unifiedAngle - Mathf.Pi / 2f);
 
     public override void _Ready()
     {

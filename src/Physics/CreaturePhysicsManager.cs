@@ -48,11 +48,28 @@ public partial class CreaturePhysicsManager : Node
         parentNode.AddChild(creature);
         _creatures.Add(creature);
 
-        // Read custom blueprint from CreatureDataBus if available, otherwise use default
         var dataBus = GetNodeOrNull<SpaceSurvival.UI.CreatureDataBus>("/root/CreatureDataBus");
-        var blueprint = (dataBus != null && dataBus.DataToSpawn != null && dataBus.DataToSpawn.Count > 0)
-            ? dataBus.DataToSpawn
-            : CreatureBuilder.CreateLargeBlueprint(5);
+        Dictionary<Vector2I, CellData> blueprint = null;
+
+        if (dataBus != null)
+        {
+            // 1. Check in-memory spawn data from editor
+            if (dataBus.DataToSpawn != null && dataBus.DataToSpawn.Count > 0)
+            {
+                blueprint = dataBus.DataToSpawn;
+            }
+            // 2. Otherwise load saved player_creature.json from user storage
+            else
+            {
+                blueprint = dataBus.LoadBlueprint("player_creature");
+            }
+        }
+
+        // 3. Fallback to default hex grid if no saved file exists
+        if (blueprint == null || blueprint.Count == 0)
+        {
+            blueprint = CreatureBuilder.CreateLargeBlueprint(5);
+        }
 
         CreatureBuilder.BuildCreatureFromData(creature, blueprint);
 
