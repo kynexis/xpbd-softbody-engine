@@ -48,7 +48,12 @@ public partial class CreaturePhysicsManager : Node
         parentNode.AddChild(creature);
         _creatures.Add(creature);
 
-        var blueprint = CreatureBuilder.CreateLargeBlueprint(5);
+        // Read custom blueprint from CreatureDataBus if available, otherwise use default
+        var dataBus = GetNodeOrNull<SpaceSurvival.UI.CreatureDataBus>("/root/CreatureDataBus");
+        var blueprint = (dataBus != null && dataBus.DataToSpawn != null && dataBus.DataToSpawn.Count > 0)
+            ? dataBus.DataToSpawn
+            : CreatureBuilder.CreateLargeBlueprint(5);
+
         CreatureBuilder.BuildCreatureFromData(creature, blueprint);
 
         Vector2 com = creature.GetCenterOfMass();

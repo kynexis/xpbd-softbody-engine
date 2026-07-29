@@ -11,9 +11,13 @@ config_version=5
 [application]
 
 config/name="Space Survival"
-run/main_scene="uid://bgwv0bij64uhr"
+run/main_scene="uid://c03tgadesn75b"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://icon.svg"
+
+[autoload]
+
+CreatureDataBus="*uid://cfnc223xci5bq"
 
 [dotnet]
 

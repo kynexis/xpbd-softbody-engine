@@ -1,0 +1,101 @@
+[gd_scene format=3 uid="uid://dwo4nn1ub5bdr"]
+
+[ext_resource type="Script" uid="uid://t4vbhc7xui8h" path="res://src/Editor/CreatureEditor/EditorRoot.cs" id="1_rhyqp"]
+[ext_resource type="Script" uid="uid://8lr6u4dkvjv3" path="res://src/Editor/CreatureEditor/BlueprintController.cs" id="2_6131r"]
+[ext_resource type="Script" uid="uid://c6x14po2dt0di" path="res://src/Editor/CreatureEditor/DrawingCanvas.cs" id="3_6ycbs"]
+
+[node name="EditorRoot" type="Control" unique_id=594035407]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_rhyqp")
+
+[node name="HexagonMask" type="ColorRect" parent="." unique_id=163488786]
+layout_mode = 0
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="UI" type="Panel" parent="." unique_id=514746094]
+layout_mode = 0
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="SymmetryButton" type="CheckButton" parent="UI" unique_id=1425420610]
+unique_name_in_owner = true
+layout_mode = 0
+offset_right = 44.0
+offset_bottom = 24.0
+
+[node name="BrushSizeSlider" type="HSlider" parent="UI" unique_id=164349545]
+layout_mode = 0
+offset_right = 8.0
+offset_bottom = 16.0
+
+[node name="RotateLeftButton" type="Button" parent="UI" unique_id=958157518]
+layout_mode = 0
+offset_right = 8.0
+offset_bottom = 8.0
+
+[node name="RotateRightButton" type="Button" parent="UI" unique_id=2096628534]
+layout_mode = 0
+offset_right = 8.0
+offset_bottom = 8.0
+
+[node name="SpawnButton" type="Button" parent="UI" unique_id=1867593634]
+layout_mode = 0
+offset_right = 8.0
+offset_bottom = 8.0
+
+[node name="BasicButton" type="Button" parent="UI" unique_id=549547667]
+layout_mode = 0
+offset_right = 8.0
+offset_bottom = 8.0
+
+[node name="HeartButton" type="Button" parent="UI" unique_id=676073081]
+layout_mode = 0
+offset_right = 8.0
+offset_bottom = 8.0
+
+[node name="SpikeButton" type="Button" parent="UI" unique_id=1068566626]
+layout_mode = 0
+offset_right = 8.0
+offset_bottom = 8.0
+
+[node name="JetButton" type="Button" parent="UI" unique_id=1720372520]
+layout_mode = 0
+offset_right = 8.0
+offset_bottom = 8.0
+
+[node name="HeatPumpButton" type="Button" parent="UI" unique_id=758025879]
+layout_mode = 0
+offset_right = 8.0
+offset_bottom = 8.0
+
+[node name="LightningButton" type="Button" parent="UI" unique_id=704428917]
+layout_mode = 0
+offset_right = 8.0
+offset_bottom = 8.0
+
+[node name="World" type="Node2D" parent="." unique_id=531891520]
+
+[node name="BlueprintController" type="Node2D" parent="World" unique_id=1281006579]
+script = ExtResource("2_6131r")
+
+[node name="DrawingCanvas" type="Node2D" parent="World/BlueprintController" unique_id=2121334762]
+script = ExtResource("3_6ycbs")
+
+[node name="Camera2D" type="Camera2D" parent="World/BlueprintController" unique_id=1693070821]
+
+[connection signal="value_changed" from="UI/BrushSizeSlider" to="." method="_on_brush_size_slider_value_changed"]
+[connection signal="pressed" from="UI/RotateLeftButton" to="." method="_on_rotate_left_button_pressed"]
+[connection signal="pressed" from="UI/RotateRightButton" to="." method="_on_rotate_right_button_pressed"]
+[connection signal="pressed" from="UI/SpawnButton" to="." method="_on_spawn_button_pressed"]
+[connection signal="pressed" from="UI/BasicButton" to="." method="_on_basic_button_pressed"]
+[connection signal="pressed" from="UI/HeartButton" to="." method="_on_heart_button_pressed"]
+[connection signal="pressed" from="UI/SpikeButton" to="." method="_on_spike_button_pressed"]
+[connection signal="pressed" from="UI/JetButton" to="." method="_on_jet_button_pressed"]
+[connection signal="pressed" from="UI/HeatPumpButton" to="." method="_on_heat_pump_button_pressed"]
+[connection signal="pressed" from="UI/LightningButton" to="." method="_on_lightning_button_pressed"]
