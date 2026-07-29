@@ -18,6 +18,7 @@ public partial class ShipGridManager : Node2D
 
     public ShipGridData Grid { get; private set; } = null!;
     public ShipSDFData SDF { get; private set; } = null!;
+    public CreaturePhysicsManager PhysicsManager { get; private set; } = null!;
 
     private RigidBody2D _rigidBody = null!;
     private TileMapLayer _tileMap = null!;
@@ -61,10 +62,12 @@ public partial class ShipGridManager : Node2D
         CreateTileMapLayer();
         SetupPlaceholderAtlas();
         BuildInitialLayout();
-
         SDF.RecalculateFull(Grid);
-
         SetupPlayer();
+        // Instantiate and attach CreaturePhysicsManager to RigidBody
+        PhysicsManager = new CreaturePhysicsManager { Name = "CreaturePhysicsManager" };
+        PhysicsManager.Initialize(Grid, SDF, TileSize, _player);
+        _rigidBody.AddChild(PhysicsManager);
         SetupEditor();
         SetupShipController();
     }
@@ -288,153 +291,7 @@ public partial class ShipGridManager : Node2D
 
     public void SpawnCreature(Vector2 localPosition)
     {
-        var creature = new Creature
-        {
-            Name = $"Creature_{_creatures.Count}",
-            CollisionGrid = _spatialGrid,
-            Team = Team.Enemy
-        };
-
-        _rigidBody.AddChild(creature);
-        _creatures.Add(creature);
-
-        var blueprint = CreatureBuilder.CreateLargeBlueprint(5);
-        CreatureBuilder.BuildCreatureFromData(creature, blueprint);
-
-        Vector2 com = creature.GetCenterOfMass();
-        Vector2 offset = localPosition - com;
-        foreach (var cell in creature.Cells)
-        {
-            cell.Position += offset;
-            cell.PreviousPosition += offset;
-        }
-    }
-
-    public override void _PhysicsProcess(double delta)
-    {
-        if (_isBuildMode || _creatures.Count == 0) return;
-
-        _profTimer += (float)delta;
-        bool shouldReport = _profTimer >= 1.0f;
-
-        // --- STEP 1: Spatial Grid & High-Level Game Logic (ONCE per frame) ---
-        _profStopwatch.Restart();
-        _spatialGrid.Clear();
-
-        Vector2 playerPos = _player != null ? _player.Position : new Vector2(GridWidth * TileSize * 0.5f, GridHeight * TileSize * 0.5f);
-
-        for (int c = 0; c < _creatures.Count; c++)
-        {
-            var creature = _creatures[c];
-            if (creature.Cells.Count == 0) continue;
-
-            // 1a. Register ONLY surface cells into Spatial Grid
-            var creatureCells = creature.Cells;
-            for (int i = 0; i < creatureCells.Count; i++)
-            {
-                if (creatureCells[i].IsSurfaceCell)
-                {
-                    _spatialGrid.RegisterCell(creatureCells[i]);
-                }
-            }
-
-            // 1b. Update Cell Orientations & Steering Target ONCE per frame
-            creature.UpdateCellOrientations();
-            creature.UpdateAISteering(playerPos);
-        }
-
-        _timeGridClear = _profStopwatch.Elapsed.TotalMilliseconds;
-
-        // --- STEP 2: Pure Substep Physical Simulation Loop ---
-        int substeps = 4;
-        float subDelta = (float)delta / substeps;
-
-        _timeSprings = 0;
-        _timeCollisions = 0;
-        _timeSDF = 0;
-        _timePhysicsIntegration = 0;
-
-        for (int s = 0; s < substeps; s++)
-        {
-            // 2a. Apply Steering & Velocity Prediction
-            _profStopwatch.Restart();
-            for (int c = 0; c < _creatures.Count; c++)
-            {
-                var creature = _creatures[c];
-                creature.ApplySteeringForces();
-
-                for (int i = 0; i < creature.Cells.Count; i++)
-                {
-                    creature.Cells[i].IntegrateVelocity(subDelta);
-                }
-            }
-            _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
-
-            // 2b. XPBD Internal Springs (Parallelized across CPU threads)
-            _profStopwatch.Restart();
-            Parallel.For(0, _creatures.Count, c =>
-            {
-                var creature = _creatures[c];
-                creature.forceManager.ApplyRadialSpringForces(creature, subDelta);
-            });
-            _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
-
-            // 2c. Inter-Creature Collisions (Subsampled to Substep 0 ONLY - 120Hz)
-            _profStopwatch.Restart();
-            if (s == 0)
-            {
-                for (int c = 0; c < _creatures.Count; c++)
-                {
-                    _creatures[c].forceManager.ApplyCollisionForces(_creatures[c]);
-                }
-            }
-            _timeCollisions += _profStopwatch.Elapsed.TotalMilliseconds;
-
-            // 2d. SDF Environmental Wall Forces
-            _profStopwatch.Restart();
-            for (int c = 0; c < _creatures.Count; c++)
-            {
-                _creatures[c].forceManager.ApplyEnvironmentalForces(_creatures[c], SDF, Grid, TileSize);
-            }
-            _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
-
-            // 2e. Velocity Derivation
-            for (int c = 0; c < _creatures.Count; c++)
-            {
-                var creature = _creatures[c];
-                for (int i = 0; i < creature.Cells.Count; i++)
-                {
-                    creature.Cells[i].UpdateVelocityFromPosition(subDelta);
-                }
-            }
-        }
-
-        // --- STEP 3: System Updates & GPU MultiMesh Buffer Update ---
-        _profStopwatch.Restart();
-        for (int c = 0; c < _creatures.Count; c++)
-        {
-            var creature = _creatures[c];
-            creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
-            creature.UpdateRenderInstances(); 
-        }
-
-        _timeOrientations = _profStopwatch.Elapsed.TotalMilliseconds;
-
-        if (shouldReport)
-        {
-            _profTimer = 0f;
-            GD.Print($"=== OPTIMIZED XPBD PROFILER ({_creatures.Count} Creatures | {_creatures.Count * 91} Cells) ===");
-            GD.Print($"1. Setup & Steering    : {_timeGridClear:F2} ms");
-            GD.Print($"2. XPBD Radial Springs : {_timeSprings:F2} ms");
-            GD.Print($"3. Inter-Collisions    : {_timeCollisions:F2} ms");
-            GD.Print($"4. SDF Wall Forces     : {_timeSDF:F2} ms");
-            GD.Print($"5. Velocity Prediction : {_timePhysicsIntegration:F2} ms");
-            GD.Print($"6. Frame Systems/Draw  : {_timeOrientations:F2} ms");
-            GD.Print($"TOTAL SUBSTEP SIM TIME : {(_timeSprings + _timeCollisions + _timeSDF + _timePhysicsIntegration):F2} ms");
-            GD.Print("=================================================");
-        }
-
-        QueueRedraw();
+        PhysicsManager.SpawnCreature(_rigidBody, localPosition);
     }
 
     public void ToggleBuildMode()
