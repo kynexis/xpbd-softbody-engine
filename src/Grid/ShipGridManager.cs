@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Godot;
 using SpaceSurvival.Core;
 using SpaceSurvival.Editor;
@@ -26,7 +27,7 @@ public partial class ShipGridManager : Node2D
     private readonly Dictionary<ushort, Vector2I> _tileAtlasMap = new();
     private readonly Dictionary<Vector2I, Inventory> _storageInventories = new();
     private readonly List<Creature> _creatures = new();
-    private readonly SpatialGrid _spatialGrid = new SpatialGrid(24);
+    private readonly SpatialGrid _spatialGrid = new SpatialGrid(8);
 
     private bool _showSDFDebug = false;
 
@@ -316,16 +317,18 @@ public partial class ShipGridManager : Node2D
         _profTimer += (float)delta;
         bool shouldReport = _profTimer >= 1.0f;
 
-        // --- STEP 1: Spatial Grid & Game Logic (ONCE per frame) ---
+        // --- STEP 1: Spatial Grid & High-Level Game Logic (ONCE per frame) ---
         _profStopwatch.Restart();
         _spatialGrid.Clear();
+
+        Vector2 playerPos = _player != null ? _player.Position : new Vector2(GridWidth * TileSize * 0.5f, GridHeight * TileSize * 0.5f);
 
         for (int c = 0; c < _creatures.Count; c++)
         {
             var creature = _creatures[c];
             if (creature.Cells.Count == 0) continue;
 
-            // 1a. Register boundary surface cells in Spatial Grid
+            // 1a. Register ONLY surface cells into Spatial Grid
             var creatureCells = creature.Cells;
             for (int i = 0; i < creatureCells.Count; i++)
             {
@@ -335,11 +338,9 @@ public partial class ShipGridManager : Node2D
                 }
             }
 
-            // 1b. Update Cell Orientations & Calculate AI Steering Target ONCE per frame
+            // 1b. Update Cell Orientations & Steering Target ONCE per frame
             creature.UpdateCellOrientations();
-
-            Vector2 targetPos = _player != null ? _player.Position : new Vector2(GridWidth * TileSize * 0.5f, GridHeight * TileSize * 0.5f);
-            creature.UpdateAISteering(targetPos);
+            creature.UpdateAISteering(playerPos);
         }
 
         _timeGridClear = _profStopwatch.Elapsed.TotalMilliseconds;
@@ -355,12 +356,12 @@ public partial class ShipGridManager : Node2D
 
         for (int s = 0; s < substeps; s++)
         {
-            // 2a. Apply Steering Forces & Velocity Prediction Step
+            // 2a. Apply Steering & Velocity Prediction
             _profStopwatch.Restart();
             for (int c = 0; c < _creatures.Count; c++)
             {
                 var creature = _creatures[c];
-                creature.ApplySteeringForces(); // Continuous steering force application per substep
+                creature.ApplySteeringForces();
 
                 for (int i = 0; i < creature.Cells.Count; i++)
                 {
@@ -369,25 +370,35 @@ public partial class ShipGridManager : Node2D
             }
             _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2b. XPBD Constraint Solver Passes (Modify Positions Directly)
-            for (int c = 0; c < _creatures.Count; c++)
+            // 2b. XPBD Internal Springs (Parallelized across CPU threads)
+            _profStopwatch.Restart();
+            Parallel.For(0, _creatures.Count, c =>
             {
                 var creature = _creatures[c];
-
-                _profStopwatch.Restart();
                 creature.forceManager.ApplyRadialSpringForces(creature, subDelta);
-                _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
+            });
+            _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
 
-                _profStopwatch.Restart();
-                creature.forceManager.ApplyCollisionForces(creature);
-                _timeCollisions += _profStopwatch.Elapsed.TotalMilliseconds;
-
-                _profStopwatch.Restart();
-                creature.forceManager.ApplyEnvironmentalForces(creature, SDF, Grid, TileSize);
-                _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
+            // 2c. Inter-Creature Collisions (Subsampled to Substep 0 ONLY - 120Hz)
+            _profStopwatch.Restart();
+            if (s == 0)
+            {
+                for (int c = 0; c < _creatures.Count; c++)
+                {
+                    _creatures[c].forceManager.ApplyCollisionForces(_creatures[c]);
+                }
             }
+            _timeCollisions += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2c. Derive Post-Constraint Velocities
+            // 2d. SDF Environmental Wall Forces
+            _profStopwatch.Restart();
+            for (int c = 0; c < _creatures.Count; c++)
+            {
+                _creatures[c].forceManager.ApplyEnvironmentalForces(_creatures[c], SDF, Grid, TileSize);
+            }
+            _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
+
+            // 2e. Velocity Derivation
             for (int c = 0; c < _creatures.Count; c++)
             {
                 var creature = _creatures[c];
@@ -412,7 +423,7 @@ public partial class ShipGridManager : Node2D
         if (shouldReport)
         {
             _profTimer = 0f;
-            GD.Print($"=== XPBD PHYSICS PROFILER ({_creatures.Count} Creatures | {_creatures.Count * 91} Cells) ===");
+            GD.Print($"=== OPTIMIZED XPBD PROFILER ({_creatures.Count} Creatures | {_creatures.Count * 91} Cells) ===");
             GD.Print($"1. Setup & Steering    : {_timeGridClear:F2} ms");
             GD.Print($"2. XPBD Radial Springs : {_timeSprings:F2} ms");
             GD.Print($"3. Inter-Collisions    : {_timeCollisions:F2} ms");

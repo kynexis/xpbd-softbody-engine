@@ -44,6 +44,7 @@ public partial class Creature : Node2D
     public List<PhysicsSpring> Springs => springs;
     public HashSet<PhysicsCell> CellSet => cellSet;
     private readonly HashSet<long> connectedCellPairs = new();
+    public float BoundingRadius { get; private set; }
 
     public float SubDelta { get; private set; }
     public Team Team { get; set; } = Team.Neutral;
@@ -138,6 +139,18 @@ public partial class Creature : Node2D
                 }
             }
         }
+    }
+    
+    public void RecalculateBoundingRadius()
+    {
+        Vector2 com = GetCenterOfMass();
+        float maxDistSq = 0f;
+        for (int i = 0; i < cells.Count; i++)
+        {
+            float distSq = cells[i].Position.DistanceSquaredTo(com);
+            if (distSq > maxDistSq) maxDistSq = distSq;
+        }
+        BoundingRadius = Mathf.Sqrt(maxDistSq) + 4.0f; // Add cell radius buffer
     }
 
     public void AddCell(PhysicsCell cell)
