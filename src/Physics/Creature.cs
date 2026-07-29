@@ -15,7 +15,6 @@ public partial class Creature : Node2D
     #region Physics & Tuning Properties
 
     [ExportGroup("PBD Soft-Body Tuning")]
-    [Export] public float PbdSpringStiffness { get; set; } = 0.30f;
     [Export] public float CellCollisionStiffness { get; set; } = 0.40f;
     [Export] public float WallCollisionStiffness { get; set; } = 0.35f;
 
@@ -161,6 +160,9 @@ public partial class Creature : Node2D
 
         var spring = new PhysicsSpring(cellA, cellB, length, effectiveStiffness);
         springs.Add(spring);
+        
+        cellA.ConnectedSprings.Add(spring);
+        cellB.ConnectedSprings.Add(spring);
 
         long pairKey = GetPairKey(cellA.ID, cellB.ID);
         connectedCellPairs.Add(pairKey);
@@ -170,6 +172,9 @@ public partial class Creature : Node2D
     {
         var spring = new PhysicsSpring(cellA, cellB, restingLength, baseStiffness);
         springs.Add(spring);
+        
+        cellA.ConnectedSprings.Add(spring);
+        cellB.ConnectedSprings.Add(spring);
 
         long pairKey = GetPairKey(cellA.ID, cellB.ID);
         connectedCellPairs.Add(pairKey);

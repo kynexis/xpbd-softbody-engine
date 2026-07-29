@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Godot;
 
 public class PhysicsCell
@@ -11,7 +12,7 @@ public class PhysicsCell
     public CellTypeProperties Properties { get; private set; }
     
     public Vector2 Position;
-    public Vector2 PreviousPosition; // Temporary position storage for velocity derivation
+    public Vector2 PreviousPosition;
     public Vector2 Velocity;
     public Vector2 Acceleration;
     
@@ -23,6 +24,9 @@ public class PhysicsCell
     public Vector2 CurlVector { get; set; } = Vector2.Zero;
 
     public bool IsSurfaceCell { get; set; } = false;
+
+    // Direct access to connected springs (zero-allocation neighbor lookup)
+    public List<PhysicsSpring> ConnectedSprings { get; } = new();
 
     // --- Internal System Variables ---
     public float Health { get; set; } = 1.0f;
@@ -58,10 +62,6 @@ public class PhysicsCell
         Acceleration += force / Mass;
     }
 
-    /// <summary>
-    /// Step A: Symplectic Euler Prediction Step.
-    /// Integrates acceleration into velocity, applies velocity drag, and predicts position.
-    /// </summary>
     public void IntegrateVelocity(float dt)
     {
         Velocity += Acceleration * dt;
@@ -74,9 +74,6 @@ public class PhysicsCell
         Position += Velocity * dt;
     }
 
-    /// <summary>
-    /// Step C: Derives exact post-XPBD velocity after positional constraint projections.
-    /// </summary>
     public void UpdateVelocityFromPosition(float dt)
     {
         if (dt > 0.00001f)

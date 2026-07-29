@@ -16,6 +16,7 @@ public class CreatureForceManager
         if (springs.Count == 0) return;
 
         float dt2 = subDelta * subDelta;
+        float globalMult = MathF.Max(creature.GlobalStiffnessMultiplier, 0.0001f);
 
         for (int i = 0; i < springs.Count; i++)
         {
@@ -37,11 +38,11 @@ public class CreatureForceManager
 
             if (wSum <= 0f) continue;
 
-            // Convert BaseStiffness into XPBD compliance (alpha)
-            float compliance = 1.0f / MathF.Max(spring.BaseStiffness, 0.0001f);
+            // Evaluate live GlobalStiffnessMultiplier!
+            float effectiveStiffness = spring.BaseStiffness * globalMult;
+            float compliance = 1.0f / MathF.Max(effectiveStiffness, 0.0001f);
             float alphaTilde = compliance / dt2;
 
-            // Lagrange multiplier step (delta Lambda)
             float deltaLambda = (-constraintC) / (wSum + alphaTilde);
             Vector2 impulse = n * deltaLambda;
 
@@ -100,93 +101,68 @@ public class CreatureForceManager
     }
 
     /// <summary>
-    /// Two-Pass Group Wall Solver.
-    /// Updates PreviousPosition alongside Position to prevent injecting artificial kinetic energy.
+    /// Smooth Quadratic SDF Wall Solver with Neighbor Shock Absorption.
+    /// Distributes normal velocity dampening to connected inner nodes to prevent crushing surface cells.
     /// </summary>
     public void ApplyEnvironmentalForces(Creature creature, ShipSDFData sdf, ShipGridData grid, float tileSize)
     {
         var cells = creature.Cells;
         if (cells.Count == 0) return;
 
-        float maxOverlap = 0f;
-        Vector2 primaryNormal = Vector2.Zero;
-        int collidingCellCount = 0;
+        float wallStiffness = 8000.0f;
+        float wallQuadratic = 16000.0f;
+        float neighborDampeningFraction = 0.4f; // Absorbs 40% of connected inward neighbor momentum
 
-        // --- Pass 1: Detect Wall Collisions ---
-        for (int i = 0; i < cells.Count; i++)
-        {
-            var cell = cells[i];
-            int gx = Mathf.FloorToInt(cell.Position.X / tileSize);
-            int gy = Mathf.FloorToInt(cell.Position.Y / tileSize);
-
-            bool isInsideSolidTile = gx >= 0 && gx < sdf.Width && gy >= 0 && gy < sdf.Height && grid.GetTile(gx, gy).IsSolid;
-            float distanceInPixels = sdf.GetInterpolatedDistance(cell.Position, tileSize);
-
-            if (isInsideSolidTile || distanceInPixels < cell.Radius)
-            {
-                Vector2 normal = sdf.GetInterpolatedGradient(cell.Position, tileSize);
-
-                if (normal.LengthSquared() < 0.001f)
-                {
-                    Vector2 tileCenter = new Vector2((gx + 0.5f) * tileSize, (gy + 0.5f) * tileSize);
-                    normal = (cell.Position - tileCenter);
-                    normal = normal.LengthSquared() < 0.001f ? Vector2.Up : normal.Normalized();
-                }
-
-                float overlap = isInsideSolidTile 
-                    ? (cell.Radius + (tileSize * 0.5f)) 
-                    : (cell.Radius - distanceInPixels);
-
-                if (overlap > 0f)
-                {
-                    collidingCellCount++;
-                    if (overlap > maxOverlap)
-                    {
-                        maxOverlap = overlap;
-                        primaryNormal = normal;
-                    }
-                    else
-                    {
-                        primaryNormal += normal;
-                    }
-                }
-            }
-        }
-
-        // --- Pass 2: Apply Unified Group Translation ---
-        if (collidingCellCount > 0 && primaryNormal.LengthSquared() > 0.001f)
-        {
-            primaryNormal = primaryNormal.Normalized();
-            Vector2 groupCorrection = primaryNormal * maxOverlap * 0.6f;
-
-            for (int i = 0; i < cells.Count; i++)
-            {
-                var cell = cells[i];
-                cell.Position += groupCorrection;
-                cell.PreviousPosition += groupCorrection; // <-- Prevents artificial velocity launch!
-            }
-        }
-
-        // --- Pass 3: Local Surface Squish & Inelastic Wall Impact ---
         for (int i = 0; i < cells.Count; i++)
         {
             var cell = cells[i];
             float distanceInPixels = sdf.GetInterpolatedDistance(cell.Position, tileSize);
 
-            if (distanceInPixels < cell.Radius)
+            float overlap = cell.Radius - distanceInPixels;
+
+            if (overlap > 0f)
             {
                 Vector2 normal = sdf.GetInterpolatedGradient(cell.Position, tileSize);
-                float overlap = cell.Radius - distanceInPixels;
+                if (normal.LengthSquared() < 0.0001f) normal = Vector2.Up;
 
-                if (overlap > 0f && normal.LengthSquared() > 0.001f)
+                // 1. Smooth Quadratic Penalty Force
+                float forceMagnitude = (wallStiffness * overlap) + (wallQuadratic * overlap * overlap);
+                Vector2 ejectionForce = normal * forceMagnitude;
+                cell.ApplyForce(ejectionForce);
+
+                // 2. Inward Velocity Cancellation & Neighbor Shock Absorption
+                float normalVel = cell.Velocity.Dot(normal);
+                if (normalVel < 0f)
                 {
-                    Vector2 localCorrection = normal * overlap * 0.25f;
-                    cell.Position += localCorrection;
-                    cell.PreviousPosition += localCorrection; // <-- Keeps squish positional
+                    // Cancel colliding cell's inward velocity vector
+                    Vector2 velocityKill = normal * normalVel;
+                    cell.Velocity -= velocityKill;
+
+                    // Distribute velocity dampening to connected 1st-neighbor cells
+                    for (int j = 0; j < cell.ConnectedSprings.Count; j++)
+                    {
+                        var spring = cell.ConnectedSprings[j];
+                        var neighborCell = (spring.CellA == cell) ? spring.CellB : spring.CellA;
+
+                        float neighborNormalVel = neighborCell.Velocity.Dot(normal);
+                        if (neighborNormalVel < 0f)
+                        {
+                            // Softly cushion incoming interior mass
+                            neighborCell.Velocity -= normal * neighborNormalVel * neighborDampeningFraction;
+                        }
+                    }
+                }
+
+                // 3. Hard Safety Cap for High-Speed Tunneling
+                if (overlap > cell.Radius * 0.4f)
+                {
+                    Vector2 hardCorrection = normal * (overlap - cell.Radius * 0.4f);
+                    cell.Position += hardCorrection;
+                    cell.PreviousPosition += hardCorrection;
                 }
             }
 
-            // Fluid / Surface Drag
+            // 4. Surface Drag
             if (cell.Velocity.LengthSquared() > 0f)
             {
                 var props = cell.Properties;

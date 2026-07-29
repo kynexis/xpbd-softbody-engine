@@ -26,10 +26,6 @@ public class ShipSDFData
         return _distances[GetIndex(x, y)];
     }
 
-    /// <summary>
-    /// Smooth continuous sub-pixel distance to nearest solid wall in pixel units.
-    /// Eliminates tile-boundary threshold jumps and wall flickering!
-    /// </summary>
     public float GetInterpolatedDistance(Vector2 pos, float tileSize)
     {
         float tx = (pos.X / tileSize) - 0.5f;
@@ -54,12 +50,9 @@ public class ShipSDFData
         return Mathf.Lerp(top, bottom, fy) * tileSize;
     }
 
-    /// <summary>
-    /// Smooth continuous gradient pointing away from solid walls at any float coordinate.
-    /// </summary>
     public Vector2 GetInterpolatedGradient(Vector2 pos, float tileSize)
     {
-        float eps = 1.0f; // 1 pixel sample offset
+        float eps = 1.0f;
         float dRight = GetInterpolatedDistance(pos + new Vector2(eps, 0), tileSize);
         float dLeft  = GetInterpolatedDistance(pos - new Vector2(eps, 0), tileSize);
         float dDown  = GetInterpolatedDistance(pos + new Vector2(0, eps), tileSize);
@@ -92,20 +85,14 @@ public class ShipSDFData
         int minY = Math.Max(0, originY - searchRadius);
         int maxY = Math.Min(Height - 1, originY + searchRadius);
 
-        const float cornerRadius = 0.15f; // ~2.4px corner bevel
+        const float cornerRadius = 0.15f;
 
         for (int y = minY; y <= maxY; y++)
         {
             for (int x = minX; x <= maxX; x++)
             {
                 int index = GetIndex(x, y);
-                var tile = grid.GetTile(x, y);
-
-                if (tile.IsSolid)
-                {
-                    _distances[index] = 0f;
-                    continue;
-                }
+                bool isSolid = grid.GetTile(x, y).IsSolid;
 
                 float minSqDist = float.MaxValue;
                 int sMinX = Math.Max(0, x - maxRadius);
@@ -117,7 +104,10 @@ public class ShipSDFData
                 {
                     for (int sx = sMinX; sx <= sMaxX; sx++)
                     {
-                        if (grid.GetTile(sx, sy).IsSolid)
+                        // Solid tiles search for nearest empty cell (negative distance)
+                        // Empty tiles search for nearest solid cell (positive distance)
+                        bool otherSolid = grid.GetTile(sx, sy).IsSolid;
+                        if (isSolid != otherSolid)
                         {
                             float dx = x - sx;
                             float dy = y - sy;
@@ -129,7 +119,16 @@ public class ShipSDFData
                 }
 
                 float exactDist = minSqDist == float.MaxValue ? maxRadius : MathF.Sqrt(minSqDist);
-                _distances[index] = MathF.Max(0f, exactDist - cornerRadius);
+                
+                // Store negative distance for interior wall tiles
+                if (isSolid)
+                {
+                    _distances[index] = -exactDist;
+                }
+                else
+                {
+                    _distances[index] = MathF.Max(0f, exactDist - cornerRadius);
+                }
             }
         }
     }
