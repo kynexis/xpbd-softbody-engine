@@ -409,13 +409,13 @@ public partial class ShipGridManager : Node2D
             }
         }
 
-        // --- STEP 3: System Updates & Redraw ---
+        // --- STEP 3: System Updates & GPU MultiMesh Buffer Update ---
         _profStopwatch.Restart();
         for (int c = 0; c < _creatures.Count; c++)
         {
             var creature = _creatures[c];
             creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
-            creature.QueueRedraw();
+            creature.UpdateRenderInstances(); 
         }
 
         _timeOrientations = _profStopwatch.Elapsed.TotalMilliseconds;

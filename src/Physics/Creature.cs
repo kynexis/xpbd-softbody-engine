@@ -44,7 +44,6 @@ public partial class Creature : Node2D
     public List<PhysicsSpring> Springs => springs;
     public HashSet<PhysicsCell> CellSet => cellSet;
     private readonly HashSet<long> connectedCellPairs = new();
-    public float BoundingRadius { get; private set; }
 
     public float SubDelta { get; private set; }
     public Team Team { get; set; } = Team.Neutral;
@@ -52,28 +51,135 @@ public partial class Creature : Node2D
     public float CurrentThrustInput { get; private set; }
     public float CurrentTurnInput { get; private set; }
 
-    private readonly Dictionary<int, Vector2> orientationVectorsCache = new();
+    private float unifiedAngle = 0f;
+
+    // --- MultiMesh GPU Rendering ---
+    private MultiMeshInstance2D multiMeshInstance;
+    private static Shader cellCircleShader;
 
     #endregion
 
-    public float CurrentAngle
+    public float CurrentAngle => unifiedAngle;
+    public Vector2 ForwardDirection => Vector2.FromAngle(unifiedAngle);
+
+    public override void _Ready()
     {
-        get
+        SetupMultiMesh();
+    }
+
+    private void SetupMultiMesh()
+    {
+        if (multiMeshInstance != null) return;
+
+        cellCircleShader ??= new Shader
         {
-            if (cells.Count == 0) return 0f;
+            Code = @"
+            shader_type canvas_item;
 
-            Vector2 averageOrientation = Vector2.Zero;
-            for (int i = 0; i < cells.Count; i++)
-            {
-                averageOrientation += cells[i].Orientation;
+            void fragment() {
+                vec2 center = vec2(0.5, 0.5);
+                float dist = distance(UV, center);
+                
+                // Anti-aliased outer edge
+                float alpha = 1.0 - smoothstep(0.48, 0.50, dist);
+                if (alpha <= 0.0) discard;
+
+                // Top-left specular highlight
+                vec2 highlightCenter = center + vec2(-0.12, -0.12);
+                float highlightDist = distance(UV, highlightCenter);
+                float highlightMask = 1.0 - smoothstep(0.12, 0.15, highlightDist);
+
+                vec4 baseCol = COLOR;
+                vec3 highlightRGB = vec3(1.0, 1.0, 1.0);
+                
+                vec3 finalRGB = mix(baseCol.rgb, highlightRGB, highlightMask * 0.4);
+                COLOR = vec4(finalRGB, baseCol.a * alpha);
             }
+            "
+        };
 
-            if (averageOrientation.LengthSquared() == 0) return 0f;
-            return averageOrientation.Angle();
+        var shaderMaterial = new ShaderMaterial { Shader = cellCircleShader };
+
+        var multiMesh = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform2D,
+            UseColors = true,
+            Mesh = new QuadMesh { Size = new Vector2(1f, 1f) },
+            InstanceCount = 0
+        };
+
+        multiMeshInstance = new MultiMeshInstance2D
+        {
+            Name = "CellMultiMesh",
+            Multimesh = multiMesh,
+            Material = shaderMaterial
+        };
+
+        AddChild(multiMeshInstance);
+    }
+
+    /// <summary>
+    /// Updates GPU instance buffer for all cells in a single call.
+    /// </summary>
+    public void UpdateRenderInstances()
+    {
+        if (multiMeshInstance == null || multiMeshInstance.Multimesh == null) return;
+        var mm = multiMeshInstance.Multimesh;
+
+        if (mm.InstanceCount != cells.Count)
+        {
+            mm.InstanceCount = cells.Count;
+        }
+
+        for (int i = 0; i < cells.Count; i++)
+        {
+            var cell = cells[i];
+            Color baseColor = CellProperties.Properties[cell.Type].DrawColor;
+            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * cell.Health, baseColor.V, baseColor.A);
+
+            float diameter = cell.Radius * 2.0f;
+            Transform2D xform = new Transform2D(0f, new Vector2(diameter, diameter), 0f, cell.Position);
+
+            mm.SetInstanceTransform2D(i, xform);
+            mm.SetInstanceColor(i, healthColor);
+        }
+
+        // Only trigger CPU _Draw when debug overlay lines are toggled on
+        if (DebugDrawCellOrientations || DebugDrawRadialSprings)
+        {
+            QueueRedraw();
         }
     }
 
-    public Vector2 ForwardDirection => Vector2.FromAngle(CurrentAngle);
+    public void UpdateCellOrientations()
+    {
+        if (cells.Count == 0) return;
+
+        Vector2 com = GetCenterOfMass();
+        float sCross = 0f;
+        float sDot = 0f;
+
+        for (int i = 0; i < cells.Count; i++)
+        {
+            var cell = cells[i];
+            Vector2 p = cell.LocalBlueprintPosition;
+            Vector2 r = cell.Position - com;
+
+            sCross += p.X * r.Y - p.Y * r.X;
+            sDot += p.X * r.X + p.Y * r.Y;
+        }
+
+        if (Mathf.Abs(sCross) > 0.0001f || Mathf.Abs(sDot) > 0.0001f)
+        {
+            unifiedAngle = Mathf.Atan2(sCross, sDot);
+        }
+
+        Vector2 unifiedHeading = ForwardDirection;
+        for (int i = 0; i < cells.Count; i++)
+        {
+            cells[i].Orientation = unifiedHeading;
+        }
+    }
 
     public void UpdateAISteering(Vector2 targetLocalPos)
     {
@@ -97,7 +203,7 @@ public partial class Creature : Node2D
         float cross = currentForward.Cross(desiredDir);
 
         CurrentTurnInput = Mathf.Clamp(cross * 2.5f, -1.0f, 1.0f);
-        CurrentThrustInput = (dot > 0.5f) ? Mathf.Clamp(dot, 0.0f, 1.0f) : 0.0f;
+        CurrentThrustInput = (dot > 0.2f) ? Mathf.Clamp(dot, 0.0f, 1.0f) : 0.0f;
     }
 
     public void ApplySteeringForces()
@@ -117,7 +223,7 @@ public partial class Creature : Node2D
         }
 
         float swimForcePerCell = totalSwimForce / cells.Count;
-        float turnForcePerCell = (totalTurnForce / cells.Count) * 15f; // Scaled turn force for soft-body torque
+        float turnForcePerCell = (totalTurnForce / cells.Count) * 15f;
         Vector2 creatureForward = ForwardDirection;
 
         for (int i = 0; i < cells.Count; i++)
@@ -140,18 +246,6 @@ public partial class Creature : Node2D
             }
         }
     }
-    
-    public void RecalculateBoundingRadius()
-    {
-        Vector2 com = GetCenterOfMass();
-        float maxDistSq = 0f;
-        for (int i = 0; i < cells.Count; i++)
-        {
-            float distSq = cells[i].Position.DistanceSquaredTo(com);
-            if (distSq > maxDistSq) maxDistSq = distSq;
-        }
-        BoundingRadius = Mathf.Sqrt(maxDistSq) + 4.0f; // Add cell radius buffer
-    }
 
     public void AddCell(PhysicsCell cell)
     {
@@ -173,7 +267,7 @@ public partial class Creature : Node2D
 
         var spring = new PhysicsSpring(cellA, cellB, length, effectiveStiffness);
         springs.Add(spring);
-        
+
         cellA.ConnectedSprings.Add(spring);
         cellB.ConnectedSprings.Add(spring);
 
@@ -185,7 +279,7 @@ public partial class Creature : Node2D
     {
         var spring = new PhysicsSpring(cellA, cellB, restingLength, baseStiffness);
         springs.Add(spring);
-        
+
         cellA.ConnectedSprings.Add(spring);
         cellB.ConnectedSprings.Add(spring);
 
@@ -206,39 +300,6 @@ public partial class Creature : Node2D
         return centerOfMass / cells.Count;
     }
 
-    public void UpdateCellOrientations()
-    {
-        orientationVectorsCache.Clear();
-
-        for (int i = 0; i < cells.Count; i++)
-        {
-            orientationVectorsCache[cells[i].ID] = Vector2.Zero;
-        }
-
-        for (int i = 0; i < springs.Count; i++)
-        {
-            var spring = springs[i];
-            var cellA = spring.CellA;
-            var cellB = spring.CellB;
-
-            Vector2 worldVec = cellB.Position - cellA.Position;
-
-            if (worldVec.LengthSquared() > 0)
-            {
-                Vector2 rotation = worldVec.Rotated(-spring.BlueprintAngle);
-                orientationVectorsCache[cellA.ID] += rotation;
-                orientationVectorsCache[cellB.ID] += rotation;
-            }
-        }
-
-        for (int i = 0; i < cells.Count; i++)
-        {
-            var cell = cells[i];
-            Vector2 summedVector = orientationVectorsCache[cell.ID];
-            cell.Orientation = summedVector.LengthSquared() > 0 ? summedVector.Normalized() : ForwardDirection;
-        }
-    }
-
     private static long GetPairKey(int idA, int idB)
     {
         int id1 = (idA < idB) ? idA : idB;
@@ -246,21 +307,9 @@ public partial class Creature : Node2D
         return (long)id1 << 32 | (long)id2;
     }
 
+    // Canvas _Draw is now ONLY used for debug line overlays
     public override void _Draw()
     {
-        for (int i = 0; i < cells.Count; i++)
-        {
-            var cell = cells[i];
-            Color baseColor = CellProperties.Properties[cell.Type].DrawColor;
-            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * cell.Health, baseColor.V, baseColor.A);
-
-            DrawCircle(cell.Position, cell.Radius, healthColor);
-
-            Vector2 lightDirection = new Vector2(-0.3f, -0.3f).Normalized();
-            Vector2 highlightPos = cell.Position + lightDirection * cell.Radius * 0.4f;
-            DrawCircle(highlightPos, cell.Radius * 0.3f, new Color(1f, 1f, 1f, 0.4f));
-        }
-
         if (DebugDrawRadialSprings)
         {
             for (int i = 0; i < springs.Count; i++)
