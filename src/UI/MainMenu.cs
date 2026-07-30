@@ -4,7 +4,7 @@ namespace SpaceSurvival.UI;
 
 public partial class MainMenu : Control
 {
-    [Export(PropertyHint.File, "*.tscn")] private string _gameWorldScenePath = "res://src/Main.tscn";
+    [Export(PropertyHint.File, "*.tscn")] private string _gameWorldScenePath = "res://Main.tscn";
     [Export(PropertyHint.File, "*.tscn")] private string _creatureEditorScenePath = "res://src/Editor/CreatureEditor/CreatureEditor.tscn";
 
     private Button _playButton;

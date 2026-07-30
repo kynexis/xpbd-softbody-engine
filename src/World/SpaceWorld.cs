@@ -7,11 +7,14 @@ namespace SpaceSurvival.World;
 public partial class SpaceWorld : Node2D
 {
     [Export] public int AsteroidCount { get; set; } = 8;
+    [Export] public Texture2D? BackgroundTexture { get; set; }
 
     private ShipGridManager _ship = null!;
 
     public override void _Ready()
     {
+        SetupStarfieldBackground();
+
         _ship = GetNodeOrNull<ShipGridManager>("ShipGridManager");
         if (_ship == null)
         {
@@ -20,6 +23,40 @@ public partial class SpaceWorld : Node2D
         }
 
         SpawnWorldAsteroids();
+    }
+
+    private void SetupStarfieldBackground()
+    {
+        Texture2D texture = BackgroundTexture ?? GD.Load<Texture2D>("res://assets/Backgrounds/Starfield_05-1024x1024.png");
+        if (texture == null)
+        {
+            GD.PrintErr("[SpaceWorld] Failed to load starfield background texture!");
+            return;
+        }
+
+        var parallax = new Parallax2D
+        {
+            Name = "StarfieldBackground",
+            RepeatSize = new Vector2(texture.GetWidth(), texture.GetHeight()),
+        
+            // 10 = 10 tiles in each direction (21x21 grid = 21,504px x 21,504px)
+            // Adjust higher if your camera zooms out even further!
+            RepeatTimes = 10,
+        
+            // Parallax depth effect (scrolls at 30% camera speed)
+            ScrollScale = new Vector2(0.3f, 0.3f),
+        
+            ZIndex = -100 // Keeps background behind world objects
+        };
+
+        var sprite = new Sprite2D
+        {
+            Texture = texture,
+            Centered = false
+        };
+
+        parallax.AddChild(sprite);
+        AddChild(parallax);
     }
 
     private void SpawnWorldAsteroids()
@@ -41,7 +78,7 @@ public partial class SpaceWorld : Node2D
             AddChild(asteroid);
 
             float angle = (Mathf.Tau / AsteroidCount) * i + rng.RandfRange(-0.15f, 0.15f);
-            float dist = rng.RandfRange(320f, 520f); // Spawns outside the ship clear zone
+            float dist = rng.RandfRange(820f, 2820f);
 
             Vector2 asteroidHalfSize = new Vector2(asteroid.GridWidth * asteroid.TileSize * 0.5f, asteroid.GridHeight * asteroid.TileSize * 0.5f);
             Vector2 spawnPos = shipCenter + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * dist - asteroidHalfSize;

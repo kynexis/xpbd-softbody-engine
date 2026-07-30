@@ -35,6 +35,8 @@ public partial class ShipGridManager : Node2D
     private ShipBlueprintEditor _editor = null!;
     private bool _isBuildMode = false;
     
+    [Export] public bool LockCameraRotation { get; set; } = true;
+    
     // Power Grid State
     public float StoredPower { get; set; } = 120f;
     public float MaxPowerCapacity { get; private set; } = 200f;
@@ -422,30 +424,28 @@ public partial class ShipGridManager : Node2D
             UpdatePowerGridSimulation((float)delta);
             SyncVisuals();
         }
+
+        // Keeps camera upright during normal visual frame updates
+        if (LockCameraRotation && _flightCamera != null)
+        {
+            _flightCamera.GlobalRotation = 0f;
+        }
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        // Keeps camera upright during physics ticks to prevent jitter
+        if (LockCameraRotation && _flightCamera != null)
+        {
+            _flightCamera.GlobalRotation = 0f;
+        }
     }
 
     public override void _Draw()
     {
         if (_isBuildMode) return;
 
-        Color starColor = new Color(1f, 1f, 1f, 0.25f);
-        int starGridSize = 250;
-        Vector2 shipWorldPos = _rigidBody.GlobalPosition;
-
-        int startX = Mathf.FloorToInt((shipWorldPos.X - 2000) / starGridSize) * starGridSize;
-        int endX = Mathf.FloorToInt((shipWorldPos.X + 2000) / starGridSize) * starGridSize;
-        int startY = Mathf.FloorToInt((shipWorldPos.Y - 2000) / starGridSize) * starGridSize;
-        int endY = Mathf.FloorToInt((shipWorldPos.Y + 2000) / starGridSize) * starGridSize;
-
-        for (int x = startX; x <= endX; x += starGridSize)
-        {
-            for (int y = startY; y <= endY; y += starGridSize)
-            {
-                Vector2 localStarPos = _rigidBody.ToLocal(new Vector2(x, y));
-                DrawCircle(localStarPos, 2f, starColor);
-            }
-        }
-
+        // Debug visualization (Toggled with F1 key)
         if (_showSDFDebug)
         {
             Vector2 halfTile = new Vector2(TileSize * 0.5f, TileSize * 0.5f);
