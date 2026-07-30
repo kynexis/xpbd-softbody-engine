@@ -35,6 +35,9 @@ public static class CreatureBuilder
     public static void BuildCreatureFromData(Creature creature, Dictionary<Vector2I, CellData> data)
     {
         if (data == null || data.Count == 0) return;
+        
+        // Save original blueprint on creature for long-term regrowth
+        creature.OriginalBlueprint = new Dictionary<Vector2I, CellData>(data);
 
         var physicsCells = new Dictionary<Vector2I, PhysicsCell>();
         var connectionCounts = new Dictionary<int, int>();

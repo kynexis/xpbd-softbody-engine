@@ -8,6 +8,19 @@ public class CreatureSystemsManager
 
     public void UpdateFrameSystems(Creature creature, float ambientTemperature, bool voltageSupplyIsOn, float delta)
     {
+        // Decay and despawn passive severed cells (~3 seconds to fade out)
+        var severedList = creature.SeveredCells;
+        for (int i = severedList.Count - 1; i >= 0; i--)
+        {
+            var severedCell = severedList[i];
+            severedCell.Health = Mathf.Max(0f, severedCell.Health - 0.35f * delta);
+
+            if (severedCell.Health <= 0f)
+            {
+                severedList.RemoveAt(i);
+            }
+        }
+        
         var cells = creature.Cells;
         var springs = creature.Springs;
 
@@ -88,28 +101,33 @@ public class CreatureSystemsManager
             float heatTransfer = tempDifference * props.EnvironmentalCooling * delta;
             cell.TemperatureDelta += heatTransfer / props.HeatCapacity;
             
-            // --- Thermal Overheat & Burn Damage ---
-            float burnThreshold = 100.0f; // Boiling/Burning temperature
-            if (cell.Temperature > burnThreshold)
+            // Severed cells wither and rapidly lose health
+            if (cell.IsSevered)
             {
-                // The hotter the cell gets above 100°C, the faster it burns!
-                float overHeat = cell.Temperature - burnThreshold;
-                float burnDamage = (overHeat * 0.8f) * delta;
-                cell.HealthDelta -= burnDamage / props.MaxBiomassStorage;
-                
-                // Prevent regrowth while burning
-                cell.DamageCooldownTimer = 2.0f;
+                cell.HealthDelta -= 0.35f * delta; // Withers and dies in ~2.8 seconds
             }
+            // Thermal Overheat & Burn Damage
+            else
+            {
+                float burnThreshold = 100.0f;
+                if (cell.Temperature > burnThreshold)
+                {
+                    float overHeat = cell.Temperature - burnThreshold;
+                    float burnDamage = (overHeat * 0.8f) * delta;
+                    cell.HealthDelta -= burnDamage / props.MaxBiomassStorage;
+                    
+                    cell.DamageCooldownTimer = 2.0f;
+                    creature.CombatRegrowthTimer = 0f; // Reset 25s blueprint regrowth timer on damage
+                }
 
-            // Decay damage cooldown timer
-            if (cell.DamageCooldownTimer > 0f)
-            {
-                cell.DamageCooldownTimer -= delta;
-            }
-            else if (cell.Health < 1.0f) 
-            { 
-                // Regrow health when cool and not taking damage
-                cell.HealthDelta += (props.BiomassRegenRate / props.MaxBiomassStorage) * delta; 
+                if (cell.DamageCooldownTimer > 0f)
+                {
+                    cell.DamageCooldownTimer -= delta;
+                }
+                else if (cell.Health < 1.0f) 
+                { 
+                    cell.HealthDelta += (props.BiomassRegenRate / props.MaxBiomassStorage) * delta; 
+                }
             }
 
             // Bleeder Resistance

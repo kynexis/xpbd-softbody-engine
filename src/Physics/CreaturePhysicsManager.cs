@@ -174,33 +174,53 @@ public partial class CreaturePhysicsManager : Node
             });
             _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2e. Velocity Derivation
+            // 2e. Velocity Derivation & Position Integration
             Parallel.For(0, _creatures.Count, c =>
             {
-                var cells = _creatures[c].Cells;
+                var creature = _creatures[c];
+                var cells = creature.Cells;
                 for (int i = 0; i < cells.Count; i++)
                 {
                     cells[i].UpdateVelocityFromPosition(subDelta);
                 }
+
+                // Drift severed cells with momentum
+                var severed = creature.SeveredCells;
+                for (int i = 0; i < severed.Count; i++)
+                {
+                    severed[i].IntegrateVelocity(subDelta);
+                }
             });
         }
 
-        // --- STEP 3: System Updates, Cell Destruction & GPU MultiMesh Buffer Update ---
+        // --- STEP 3: System Updates, Segmentation Check & Long-Term Regrowth ---
         _profStopwatch.Restart();
         for (int c = _creatures.Count - 1; c >= 0; c--)
         {
             var creature = _creatures[c];
             creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
 
-            // Destroy dead cells (Health <= 0)
+            bool cellDestroyed = false;
+
+            // Destroy dead or fully withered severed cells
             for (int i = creature.Cells.Count - 1; i >= 0; i--)
             {
                 var cell = creature.Cells[i];
                 if (cell.Health <= 0f)
                 {
                     creature.RemoveCell(cell);
+                    cellDestroyed = true;
                 }
             }
+
+            // Run graph split detection if cells died
+            if (cellDestroyed)
+            {
+                creature.CheckAndHandleSegmentation();
+            }
+
+            // Long-term out-of-combat blueprint regrowth (~25s)
+            creature.RegrowBlueprintCells((float)delta);
 
             // Despawn empty creatures
             if (creature.Cells.Count == 0)

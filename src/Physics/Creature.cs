@@ -29,19 +29,29 @@ public partial class Creature : Node2D
     [Export] public float GlobalRadiusMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalStiffnessMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalUnbendMultiplier { get; set; } = 1.0f;
-
+    
     [ExportGroup("Debug Toggles")]
     [Export] public bool DebugDrawCellOrientations { get; set; }
     [Export] public bool DebugDrawRadialSprings { get; set; }
 
+    [ExportGroup("Regrowth System")]
+    [Export] public float BlueprintRegrowthDelay { get; set; } = 10.0f;
+    public float CombatRegrowthTimer { get; set; } = 0f;
+
+    // Original Blueprint Memory
+    public Dictionary<Vector2I, CellData> OriginalBlueprint { get; set; } = new();
+
     private readonly List<PhysicsCell> cells = new();
     private readonly List<PhysicsSpring> springs = new();
     private readonly HashSet<PhysicsCell> cellSet = new();
+    private readonly List<PhysicsCell> severedCells = new();
+    
     public CreatureForceManager forceManager = new();
     public CreatureSystemsManager systemsManager = new();
     public SpatialGrid CollisionGrid { get; set; }
     public List<PhysicsCell> Cells => cells;
     public List<PhysicsSpring> Springs => springs;
+    public List<PhysicsCell> SeveredCells => severedCells;
     public HashSet<PhysicsCell> CellSet => cellSet;
     private readonly HashSet<long> connectedCellPairs = new();
 
@@ -115,28 +125,344 @@ public partial class Creature : Node2D
         AddChild(multiMeshInstance);
     }
 
+    /// <summary>
+    /// Rapidly regrows missing blueprint cells once out of combat for BlueprintRegrowthDelay seconds.
+    /// Re-attaches 1st, 2nd (cross-bracing), and 3rd (vertebral spine) springs for full stiffness.
+    /// </summary>
+    public void RegrowBlueprintCells(float delta)
+    {
+        if (OriginalBlueprint == null || OriginalBlueprint.Count == 0) return;
+        if (cells.Count >= OriginalBlueprint.Count) return;
+
+        CombatRegrowthTimer += delta;
+        if (CombatRegrowthTimer < BlueprintRegrowthDelay) return;
+
+        int regrownThisFrame = 0;
+        int maxRegrowPerFrame = 2;
+
+        Vector2I[] hexDirs = { new(1, 0), new(-1, 0), new(0, 1), new(0, -1), new(1, -1), new(-1, 1) };
+
+        while (regrownThisFrame < maxRegrowPerFrame && cells.Count < OriginalBlueprint.Count)
+        {
+            var existingHexes = new HashSet<Vector2I>();
+            var existingCellMap = new Dictionary<Vector2I, PhysicsCell>();
+
+            foreach (var cell in cells)
+            {
+                existingHexes.Add(cell.HexPosition);
+                existingCellMap[cell.HexPosition] = cell;
+            }
+
+            bool spawnedOne = false;
+
+            for (int i = 0; i < cells.Count; i++)
+            {
+                var parentCell = cells[i];
+
+                foreach (var dir in hexDirs)
+                {
+                    Vector2I neighborHex = parentCell.HexPosition + dir;
+
+                    if (!existingHexes.Contains(neighborHex) && OriginalBlueprint.TryGetValue(neighborHex, out var cellData))
+                    {
+                        CellTypeProperties props = CellProperties.Properties[cellData.Type];
+                        Vector2 blueprintPos = HexGrid.HexToWorld(cellData.HexPosition);
+
+                        // Position newly regrown cell oriented to parentCell's current heading
+                        Vector2 blueprintOffset = HexGrid.HexToWorld(dir);
+                        float parentAngle = parentCell.Orientation.Angle();
+                        Vector2 spawnPos = parentCell.Position + blueprintOffset.Rotated(parentAngle);
+
+                        var newCell = new PhysicsCell(spawnPos, blueprintPos, cellData.HexPosition, cellData.Type, props)
+                        {
+                            Health = 1.0f,
+                            Mass = props.Mass * GlobalMassMultiplier,
+                            Radius = props.Radius * GlobalRadiusMultiplier
+                        };
+
+                        AddCell(newCell);
+                        RebuildSpringsForCell(newCell);
+
+                        spawnedOne = true;
+                        regrownThisFrame++;
+                        break;
+                    }
+                }
+
+                if (spawnedOne) break;
+            }
+
+            if (!spawnedOne) break;
+        }
+
+        if (regrownThisFrame > 0)
+        {
+            RecalculateSurfaceFlags();
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds 1st, 2nd (cross-bracing X-patterns), and 3rd (vertebral spine) springs for new cells,
+    /// matching the exact spring generation logic in CreatureBuilder.
+    /// </summary>
+    private void RebuildSpringsForCell(PhysicsCell newCell)
+    {
+        Vector2I[] hexNeighborDirections = {
+            new(1, 0),  new(-1, 0),
+            new(0, 1),  new(0, -1),
+            new(1, -1), new(-1, 1)
+        };
+
+        var existingCellMap = new Dictionary<Vector2I, PhysicsCell>();
+        foreach (var c in cells) existingCellMap[c.HexPosition] = c;
+
+        // --- Part 1: Primary 1st-Neighbor Springs ---
+        foreach (var dir in hexNeighborDirections)
+        {
+            Vector2I posB = newCell.HexPosition + dir;
+            if (existingCellMap.TryGetValue(posB, out var cellB))
+            {
+                if (!AreCellsConnected(newCell.ID, cellB.ID))
+                {
+                    AddSpring(newCell, cellB, this);
+                }
+            }
+        }
+
+        // --- Part 2: 2nd-Neighbor Cross-Bracing Springs (Creates Diagonal X-Patterns) ---
+        var cellsToCrossBrace = new List<PhysicsCell> { newCell };
+        foreach (var dir in hexNeighborDirections)
+        {
+            if (existingCellMap.TryGetValue(newCell.HexPosition + dir, out var nCell))
+            {
+                cellsToCrossBrace.Add(nCell);
+            }
+        }
+
+        foreach (var centerCell in cellsToCrossBrace)
+        {
+            List<PhysicsCell> validNeighbors = new List<PhysicsCell>();
+            foreach (var dir in hexNeighborDirections)
+            {
+                if (existingCellMap.TryGetValue(centerCell.HexPosition + dir, out var nCell))
+                {
+                    validNeighbors.Add(nCell);
+                }
+            }
+
+            for (int i = 0; i < validNeighbors.Count; i++)
+            {
+                for (int j = i + 1; j < validNeighbors.Count; j++)
+                {
+                    PhysicsCell cellA = validNeighbors[i];
+                    PhysicsCell cellC = validNeighbors[j];
+
+                    if (AreCellsConnected(cellA.ID, cellC.ID)) continue;
+
+                    float unbendA = cellA.Properties.Unbend;
+                    float unbendC = cellC.Properties.Unbend;
+                    float averageUnbend = (unbendA + unbendC) / 2.0f;
+                    float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 2.0f;
+
+                    float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellC.LocalBlueprintPosition);
+
+                    AddSpring(cellA, cellC, restingLength, effectiveStiffness);
+                }
+            }
+        }
+
+        // --- Part 3: 3rd-Neighbor Vertebral Spine Springs ---
+        foreach (var dir in hexNeighborDirections)
+        {
+            Vector2I posD1 = newCell.HexPosition + (dir * 3);
+            if (existingCellMap.TryGetValue(posD1, out var cellD1))
+            {
+                if (!AreCellsConnected(newCell.ID, cellD1.ID))
+                {
+                    float unbendNew = newCell.Properties.Unbend;
+                    float unbendD = cellD1.Properties.Unbend;
+                    float averageUnbend = (unbendNew + unbendD) / 2.0f;
+                    float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 1.5f;
+
+                    float restingLength = newCell.LocalBlueprintPosition.DistanceTo(cellD1.LocalBlueprintPosition);
+
+                    AddSpring(newCell, cellD1, restingLength, effectiveStiffness);
+                }
+            }
+
+            Vector2I posD2 = newCell.HexPosition - (dir * 3);
+            if (existingCellMap.TryGetValue(posD2, out var cellD2))
+            {
+                if (!AreCellsConnected(newCell.ID, cellD2.ID))
+                {
+                    float unbendNew = newCell.Properties.Unbend;
+                    float unbendD = cellD2.Properties.Unbend;
+                    float averageUnbend = (unbendNew + unbendD) / 2.0f;
+                    float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 1.5f;
+
+                    float restingLength = newCell.LocalBlueprintPosition.DistanceTo(cellD2.LocalBlueprintPosition);
+
+                    AddSpring(newCell, cellD2, restingLength, effectiveStiffness);
+                }
+            }
+        }
+    }
+
+    public void RecalculateSurfaceFlags()
+    {
+        Vector2I[] hexDirs = { new(1, 0), new(-1, 0), new(0, 1), new(0, -1), new(1, -1), new(-1, 1) };
+        var existingHexes = new HashSet<Vector2I>();
+        foreach (var cell in cells) existingHexes.Add(cell.HexPosition);
+
+        var ring1Hexes = new HashSet<Vector2I>();
+
+        foreach (var cell in cells)
+        {
+            int neighborCount = 0;
+            foreach (var dir in hexDirs)
+            {
+                if (existingHexes.Contains(cell.HexPosition + dir)) neighborCount++;
+            }
+            if (neighborCount < 6) ring1Hexes.Add(cell.HexPosition);
+        }
+
+        foreach (var cell in cells)
+        {
+            if (ring1Hexes.Contains(cell.HexPosition))
+            {
+                cell.IsSurfaceCell = true;
+                continue;
+            }
+
+            bool isRing2 = false;
+            foreach (var dir in hexDirs)
+            {
+                if (ring1Hexes.Contains(cell.HexPosition + dir))
+                {
+                    isRing2 = true;
+                    break;
+                }
+            }
+            cell.IsSurfaceCell = isRing2;
+        }
+    }
+
+    public void CheckAndHandleSegmentation()
+    {
+        if (cells.Count == 0) return;
+
+        var visited = new HashSet<PhysicsCell>();
+        var islands = new List<List<PhysicsCell>>();
+
+        for (int i = 0; i < cells.Count; i++)
+        {
+            var startCell = cells[i];
+            if (visited.Contains(startCell) || startCell.IsSevered) continue;
+
+            var island = new List<PhysicsCell>();
+            var queue = new Queue<PhysicsCell>();
+            queue.Enqueue(startCell);
+            visited.Add(startCell);
+
+            while (queue.Count > 0)
+            {
+                var current = queue.Dequeue();
+                island.Add(current);
+
+                for (int s = 0; s < current.ConnectedSprings.Count; s++)
+                {
+                    var spring = current.ConnectedSprings[s];
+                    var neighbor = (spring.CellA == current) ? spring.CellB : spring.CellA;
+
+                    if (!visited.Contains(neighbor) && cellSet.Contains(neighbor) && !neighbor.IsSevered)
+                    {
+                        visited.Add(neighbor);
+                        queue.Enqueue(neighbor);
+                    }
+                }
+            }
+
+            islands.Add(island);
+        }
+
+        if (islands.Count <= 1) return;
+
+        // Find Main Body island (Heart/Core priority)
+        List<PhysicsCell> mainIsland = null!;
+        int maxScore = -1;
+
+        foreach (var island in islands)
+        {
+            int score = island.Count;
+            foreach (var c in island)
+            {
+                if (c.Type == CellType.Heart) score += 1000;
+                if (c.HexPosition == Vector2I.Zero) score += 500;
+            }
+
+            if (score > maxScore)
+            {
+                maxScore = score;
+                mainIsland = island;
+            }
+        }
+
+        var mainSet = new HashSet<PhysicsCell>(mainIsland);
+
+        // Move severed islands into severedCells list (no COM impact on Main Body)
+        foreach (var island in islands)
+        {
+            if (island == mainIsland) continue;
+
+            foreach (var severedCell in island)
+            {
+                severedCell.IsSevered = true;
+                severedCells.Add(severedCell);
+            }
+        }
+
+        // Main Body keeps ONLY mainIsland
+        cells.Clear();
+        cells.AddRange(mainIsland);
+        cellSet.Clear();
+        foreach (var c in mainIsland) cellSet.Add(c);
+
+        // Sever springs connecting main body to severed cells
+        for (int i = springs.Count - 1; i >= 0; i--)
+        {
+            var sp = springs[i];
+            if (!mainSet.Contains(sp.CellA) || !mainSet.Contains(sp.CellB))
+            {
+                sp.CellA.ConnectedSprings.Remove(sp);
+                sp.CellB.ConnectedSprings.Remove(sp);
+                springs.RemoveAt(i);
+            }
+        }
+
+        RecalculateSurfaceFlags();
+    }
+
     public void UpdateRenderInstances()
     {
         if (multiMeshInstance == null || multiMeshInstance.Multimesh == null) return;
         var mm = multiMeshInstance.Multimesh;
 
-        if (mm.InstanceCount != cells.Count)
+        int totalCount = cells.Count + severedCells.Count;
+        if (mm.InstanceCount != totalCount)
         {
-            mm.InstanceCount = cells.Count;
+            mm.InstanceCount = totalCount;
         }
 
+        // 1. Render Main Body Cells
         for (int i = 0; i < cells.Count; i++)
         {
             var cell = cells[i];
             Color baseColor = CellProperties.Properties[cell.Type].DrawColor;
-            
-            // 1. Health Desaturation
+
             Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * cell.Health, baseColor.V * (0.3f + 0.7f * cell.Health), baseColor.A);
 
-            // 2. Heat Glow Overlay (Shifts toward fiery orange/red as Temp rises above 40°C)
             float heatFactor = Mathf.Clamp((cell.Temperature - 40f) / 120f, 0f, 1f);
-            Color heatGlowColor = new Color(1.0f, 0.3f, 0.05f); // Fiery orange-red
-            
+            Color heatGlowColor = new Color(1.0f, 0.3f, 0.05f);
             Color finalColor = healthColor.Lerp(heatGlowColor, heatFactor * 0.85f);
 
             float diameter = cell.Radius * 2.0f;
@@ -146,21 +472,31 @@ public partial class Creature : Node2D
             mm.SetInstanceColor(i, finalColor);
         }
 
+        // 2. Render Severed Decaying Cells (Grey & Fading out)
+        for (int i = 0; i < severedCells.Count; i++)
+        {
+            var cell = severedCells[i];
+            Color darkGrey = new Color(0.18f, 0.18f, 0.18f, cell.Health);
+
+            float diameter = cell.Radius * 2.0f;
+            Transform2D xform = new Transform2D(0f, new Vector2(diameter, diameter), 0f, cell.Position);
+
+            int instanceIdx = cells.Count + i;
+            mm.SetInstanceTransform2D(instanceIdx, xform);
+            mm.SetInstanceColor(instanceIdx, darkGrey);
+        }
+
         if (DebugDrawCellOrientations || DebugDrawRadialSprings)
         {
             QueueRedraw();
         }
     }
 
-    /// <summary>
-    /// Safely destroys a cell, severs all attached springs, and updates GPU instance buffers.
-    /// </summary>
     public void RemoveCell(PhysicsCell cell)
     {
         cells.Remove(cell);
         cellSet.Remove(cell);
 
-        // Sever all springs connected to this cell
         for (int i = springs.Count - 1; i >= 0; i--)
         {
             var spring = springs[i];

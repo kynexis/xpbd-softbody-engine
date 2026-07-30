@@ -24,6 +24,7 @@ public class PhysicsCell
     public Vector2 CurlVector { get; set; } = Vector2.Zero;
 
     public bool IsSurfaceCell { get; set; } = false;
+    public bool IsSevered { get; set; } = false;
 
     // Direct access to connected springs
     public List<PhysicsSpring> ConnectedSprings { get; } = new();
