@@ -97,7 +97,6 @@ public partial class CreaturePhysicsManager : Node
             var creature = _creatures[c];
             if (creature.Cells.Count == 0) continue;
 
-            // 1a. Register ONLY surface cells into Spatial Grid
             var creatureCells = creature.Cells;
             for (int i = 0; i < creatureCells.Count; i++)
             {
@@ -107,7 +106,6 @@ public partial class CreaturePhysicsManager : Node
                 }
             }
 
-            // 1b. Update Cell Orientations & Steering Target ONCE per frame
             creature.UpdateCellOrientations();
             creature.UpdateAISteering(targetPos);
         }
@@ -149,13 +147,21 @@ public partial class CreaturePhysicsManager : Node
             });
             _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2c. Inter-Creature Collisions (Subsampled to Substep 0 ONLY - 120Hz)
+            // 2c. Inter-Creature & Player Collisions
             _profStopwatch.Restart();
             if (s == 0)
             {
                 for (int c = 0; c < _creatures.Count; c++)
                 {
                     _creatures[c].forceManager.ApplyCollisionForces(_creatures[c]);
+                }
+            }
+
+            if (TargetPlayer != null)
+            {
+                for (int c = 0; c < _creatures.Count; c++)
+                {
+                    ApplyPlayerCreatureCollisions(_creatures[c], TargetPlayer);
                 }
             }
             _timeCollisions += _profStopwatch.Elapsed.TotalMilliseconds;
@@ -179,17 +185,37 @@ public partial class CreaturePhysicsManager : Node
             });
         }
 
-        // --- STEP 3: System Updates & GPU MultiMesh Buffer Update ---
+        // --- STEP 3: System Updates, Cell Destruction & GPU MultiMesh Buffer Update ---
         _profStopwatch.Restart();
-        for (int c = 0; c < _creatures.Count; c++)
+        for (int c = _creatures.Count - 1; c >= 0; c--)
         {
             var creature = _creatures[c];
             creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
+
+            // Destroy dead cells (Health <= 0)
+            for (int i = creature.Cells.Count - 1; i >= 0; i--)
+            {
+                var cell = creature.Cells[i];
+                if (cell.Health <= 0f)
+                {
+                    creature.RemoveCell(cell);
+                }
+            }
+
+            // Despawn empty creatures
+            if (creature.Cells.Count == 0)
+            {
+                creature.QueueFree();
+                _creatures.RemoveAt(c);
+                continue;
+            }
+
             creature.UpdateRenderInstances();
         }
 
         _timeOrientations = _profStopwatch.Elapsed.TotalMilliseconds;
 
+        // --- STEP 4: Profiling Console Report ---
         if (shouldReport)
         {
             _profTimer = 0f;
@@ -203,6 +229,39 @@ public partial class CreaturePhysicsManager : Node
             GD.Print($"6. Frame Systems/Draw  : {_timeOrientations:F2} ms");
             GD.Print($"TOTAL SUBSTEP SIM TIME : {(_timeSprings + _timeCollisions + _timeSDF + _timePhysicsIntegration):F2} ms");
             GD.Print("=================================================");
+        }
+    }
+
+    private void ApplyPlayerCreatureCollisions(Creature creature, Node2D playerNode)
+    {
+        if (playerNode is not SpaceSurvival.Player.PlayerController player) return;
+
+        Vector2 playerPos = player.Position;
+        float playerRadius = player.Radius;
+
+        for (int i = 0; i < creature.Cells.Count; i++)
+        {
+            var cell = creature.Cells[i];
+            if (!cell.IsSurfaceCell) continue;
+
+            Vector2 axis = playerPos - cell.Position;
+            float distSq = axis.LengthSquared();
+            float minDist = playerRadius + cell.Radius;
+
+            if (distSq < minDist * minDist && distSq > 0.0001f)
+            {
+                float dist = Mathf.Sqrt(distSq);
+                Vector2 dir = axis / dist;
+                float overlap = minDist - dist;
+
+                player.Position += dir * overlap * 0.5f;
+                cell.Position -= dir * overlap * 0.5f;
+
+                if (creature.Team == Team.Enemy)
+                {
+                    player.Health = Mathf.Max(0f, player.Health - 0.08f);
+                }
+            }
         }
     }
 }

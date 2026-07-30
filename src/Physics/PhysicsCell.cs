@@ -25,7 +25,7 @@ public class PhysicsCell
 
     public bool IsSurfaceCell { get; set; } = false;
 
-    // Direct access to connected springs (zero-allocation neighbor lookup)
+    // Direct access to connected springs
     public List<PhysicsSpring> ConnectedSprings { get; } = new();
 
     // --- Internal System Variables ---
@@ -35,6 +35,9 @@ public class PhysicsCell
     public float Shock { get; set; } = 0.0f;
     public float Poison { get; set; } = 0.0f;
     public float Maturity { get; set; } = 0.0f;
+
+    // Damage & Regrowth Timers
+    public float DamageCooldownTimer { get; set; } = 0f;
 
     // Accumulators
     public float HealthDelta { get; set; } = 0f;
@@ -56,6 +59,16 @@ public class PhysicsCell
         LocalBlueprintPosition = localBlueprintPosition;
     }
 
+    public void TakeLaserDamage(float rawDamage)
+    {
+        // Reduce health proportional to MaxBiomassStorage
+        float healthRatioReduction = rawDamage / Properties.MaxBiomassStorage;
+        Health = Mathf.Clamp(Health - healthRatioReduction, 0f, 1f);
+        
+        // Reset 2.5-second damage delay before regrowth kicks in
+        DamageCooldownTimer = 2.5f;
+    }
+
     public void ApplyForce(Vector2 force)
     {
         if (Mass <= 0f) return;
@@ -66,8 +79,6 @@ public class PhysicsCell
     {
         Velocity += Acceleration * dt;
         Acceleration = Vector2.Zero;
-
-        // Subtle ambient velocity damping
         Velocity *= 0.999f;
 
         PreviousPosition = Position;
@@ -80,10 +91,5 @@ public class PhysicsCell
         {
             Velocity = (Position - PreviousPosition) / dt;
         }
-    }
-
-    public void ApplyHealthReduction(float reduction)
-    {
-        Health = Mathf.Clamp(Health - reduction, 0f, 1f);
     }
 }

@@ -1,13 +1,15 @@
 using Godot;
 using SpaceSurvival.Grid;
 using SpaceSurvival.World;
+using SpaceSurvival.Physics;
 
 namespace SpaceSurvival.Player;
 
 public partial class MiningLaser : Node2D
 {
     [Export] public float LaserRange { get; set; } = 450f;
-    [Export] public float MiningDamagePerSec { get; set; } = 12f;
+    [Export] public float MiningDamagePerSec { get; set; } = 45f;
+    [Export] public float LaserHeatPerSec { get; set; } = 400f;
 
     private bool _isFiring = false;
     private Vector2 _beamStartPos;
@@ -49,7 +51,7 @@ public partial class MiningLaser : Node2D
         var spaceWorld = GetTree().CurrentScene as SpaceWorld ?? GetTree().Root.GetNodeOrNull<SpaceWorld>("SpaceWorld");
 
         float maxDist = _beamStartPos.DistanceTo(_beamEndPos);
-        float stepSize = 4f;
+        float stepSize = 3f;
         int totalSteps = Mathf.CeilToInt(maxDist / stepSize);
 
         bool hitFound = false;
@@ -58,7 +60,39 @@ public partial class MiningLaser : Node2D
         {
             Vector2 sampleWorldPos = _beamStartPos + dir * (i * stepSize);
 
-            // 1. Convert sample point relative to moving RigidBody2D (accounts for position & rotation!)
+            // 1. Check Creature Soft-Body Cells
+            if (_shipManager != null && _shipManager.PhysicsManager != null)
+            {
+                var creatures = _shipManager.PhysicsManager.Creatures;
+                Vector2 sampleShipLocal = _rigidBody.ToLocal(sampleWorldPos);
+
+                for (int c = 0; c < creatures.Count && !hitFound; c++)
+                {
+                    var creature = creatures[c];
+                    for (int j = 0; j < creature.Cells.Count; j++)
+                    {
+                        var cell = creature.Cells[j];
+                        float distSq = sampleShipLocal.DistanceSquaredTo(cell.Position);
+                        float hitRadius = cell.Radius;
+
+                        if (distSq <= hitRadius * hitRadius)
+                        {
+                            // Pump thermal energy into the cell!
+                            float heatAmount = (LaserHeatPerSec / cell.Properties.HeatCapacity) * (float)delta;
+                            cell.Temperature += heatAmount;
+                            cell.DamageCooldownTimer = 2.5f; // Delay biomass regrowth
+
+                            _beamEndPos = sampleWorldPos;
+                            hitFound = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (hitFound) break;
+
+            // 2. Check Ship Structure Tiles
             if (_rigidBody != null && _shipManager != null)
             {
                 Vector2 shipLocal = _rigidBody.ToLocal(sampleWorldPos);
@@ -69,7 +103,6 @@ public partial class MiningLaser : Node2D
                 {
                     var shipTile = _shipManager.Grid.GetTile(sgx, sgy);
 
-                    // Stop laser on any non-empty ship structure tile except open corridor (2)
                     if (!shipTile.IsEmpty && shipTile.TileTypeId != 2)
                     {
                         _beamEndPos = sampleWorldPos;
@@ -79,7 +112,7 @@ public partial class MiningLaser : Node2D
                 }
             }
 
-            // 2. Check if laser strikes Asteroid tiles
+            // 3. Check Asteroid Tiles
             if (spaceWorld != null)
             {
                 foreach (Node child in spaceWorld.GetChildren())

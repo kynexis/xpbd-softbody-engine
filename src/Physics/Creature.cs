@@ -53,7 +53,6 @@ public partial class Creature : Node2D
 
     private float unifiedAngle = 0f;
 
-    // --- MultiMesh GPU Rendering ---
     private MultiMeshInstance2D multiMeshInstance;
     private static Shader cellCircleShader;
 
@@ -80,11 +79,9 @@ public partial class Creature : Node2D
                 vec2 center = vec2(0.5, 0.5);
                 float dist = distance(UV, center);
                 
-                // Anti-aliased outer edge
                 float alpha = 1.0 - smoothstep(0.48, 0.50, dist);
                 if (alpha <= 0.0) discard;
 
-                // Top-left specular highlight
                 vec2 highlightCenter = center + vec2(-0.12, -0.12);
                 float highlightDist = distance(UV, highlightCenter);
                 float highlightMask = 1.0 - smoothstep(0.12, 0.15, highlightDist);
@@ -118,9 +115,6 @@ public partial class Creature : Node2D
         AddChild(multiMeshInstance);
     }
 
-    /// <summary>
-    /// Updates GPU instance buffer for all cells in a single call.
-    /// </summary>
     public void UpdateRenderInstances()
     {
         if (multiMeshInstance == null || multiMeshInstance.Multimesh == null) return;
@@ -135,19 +129,52 @@ public partial class Creature : Node2D
         {
             var cell = cells[i];
             Color baseColor = CellProperties.Properties[cell.Type].DrawColor;
-            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * cell.Health, baseColor.V, baseColor.A);
+            
+            // 1. Health Desaturation
+            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * cell.Health, baseColor.V * (0.3f + 0.7f * cell.Health), baseColor.A);
+
+            // 2. Heat Glow Overlay (Shifts toward fiery orange/red as Temp rises above 40°C)
+            float heatFactor = Mathf.Clamp((cell.Temperature - 40f) / 120f, 0f, 1f);
+            Color heatGlowColor = new Color(1.0f, 0.3f, 0.05f); // Fiery orange-red
+            
+            Color finalColor = healthColor.Lerp(heatGlowColor, heatFactor * 0.85f);
 
             float diameter = cell.Radius * 2.0f;
             Transform2D xform = new Transform2D(0f, new Vector2(diameter, diameter), 0f, cell.Position);
 
             mm.SetInstanceTransform2D(i, xform);
-            mm.SetInstanceColor(i, healthColor);
+            mm.SetInstanceColor(i, finalColor);
         }
 
-        // Only trigger CPU _Draw when debug overlay lines are toggled on
         if (DebugDrawCellOrientations || DebugDrawRadialSprings)
         {
             QueueRedraw();
+        }
+    }
+
+    /// <summary>
+    /// Safely destroys a cell, severs all attached springs, and updates GPU instance buffers.
+    /// </summary>
+    public void RemoveCell(PhysicsCell cell)
+    {
+        cells.Remove(cell);
+        cellSet.Remove(cell);
+
+        // Sever all springs connected to this cell
+        for (int i = springs.Count - 1; i >= 0; i--)
+        {
+            var spring = springs[i];
+            if (spring.CellA == cell || spring.CellB == cell)
+            {
+                var neighbor = (spring.CellA == cell) ? spring.CellB : spring.CellA;
+                neighbor.ConnectedSprings.Remove(spring);
+                springs.RemoveAt(i);
+            }
+        }
+
+        if (multiMeshInstance != null && multiMeshInstance.Multimesh != null)
+        {
+            multiMeshInstance.Multimesh.InstanceCount = cells.Count;
         }
     }
 
@@ -307,7 +334,6 @@ public partial class Creature : Node2D
         return (long)id1 << 32 | (long)id2;
     }
 
-    // Canvas _Draw is now ONLY used for debug line overlays
     public override void _Draw()
     {
         if (DebugDrawRadialSprings)
