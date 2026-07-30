@@ -2,6 +2,56 @@
 
 [ext_resource type="Script" uid="uid://hl2c8yik51lc" path="res://src/UI/MainMenu.cs" id="1_i26rj"]
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.0431373, 0.0745098, 0.12549, 0.92)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0, 0.823529, 1, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_normal"]
+bg_color = Color(0.02, 0.04, 0.08, 0.7)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0, 0.823529, 1, 0.4)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_pressed"]
+bg_color = Color(0, 0.823529, 1, 0.4)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.2, 1, 1, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_hover"]
+bg_color = Color(0, 0.823529, 1, 0.2)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0, 0.9, 1, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_focus"]
+
 [node name="MainMenu" type="Control" unique_id=1419817959]
 layout_mode = 3
 anchors_preset = 15
@@ -10,21 +60,108 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_i26rj")
-gameWorldScenePath = "uid://bgwv0bij64uhr"
 
-[node name="VBoxContainer" type="VBoxContainer" parent="." unique_id=1285386530]
-layout_mode = 0
-offset_right = 40.0
-offset_bottom = 40.0
+[node name="Background" type="ColorRect" parent="." unique_id=1623317296]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.03, 0.05, 0.08, 1)
 
-[node name="PlayButton" type="Button" parent="VBoxContainer" unique_id=1989581048]
-unique_name_in_owner = true
+[node name="MarginContainer" type="MarginContainer" parent="." unique_id=890063896]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 60
+theme_override_constants/margin_top = 60
+theme_override_constants/margin_right = 20
+theme_override_constants/margin_bottom = 60
+
+[node name="MenuPanel" type="PanelContainer" parent="MarginContainer" unique_id=1849959660]
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="ContentContainer" type="VBoxContainer" parent="MarginContainer/MenuPanel" unique_id=257332418]
+layout_mode = 2
+theme_override_constants/separation = 16
+alignment = 1
+
+[node name="PaddingMargin" type="MarginContainer" parent="MarginContainer/MenuPanel/ContentContainer" unique_id=1621837496]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 24
+
+[node name="InnerVBox" type="VBoxContainer" parent="MarginContainer/MenuPanel/ContentContainer/PaddingMargin" unique_id=1699185827]
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="HeaderContainer" type="VBoxContainer" parent="MarginContainer/MenuPanel/ContentContainer/PaddingMargin/InnerVBox" unique_id=764497471]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="TitleLabel" type="Label" parent="MarginContainer/MenuPanel/ContentContainer/PaddingMargin/InnerVBox/HeaderContainer" unique_id=2083952667]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 0.85, 1, 1)
+theme_override_font_sizes/font_size = 22
+text = "SPACE SURVIVAL"
+horizontal_alignment = 1
+
+[node name="SubtitleLabel" type="Label" parent="MarginContainer/MenuPanel/ContentContainer/PaddingMargin/InnerVBox/HeaderContainer" unique_id=1430577234]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 0.823529, 1, 0.6)
+theme_override_font_sizes/font_size = 11
+text = "SYSTEM INITIALIZED // MAIN TERMINAL"
+horizontal_alignment = 1
+
+[node name="HSeparator" type="HSeparator" parent="MarginContainer/MenuPanel/ContentContainer/PaddingMargin/InnerVBox" unique_id=1602664979]
 layout_mode = 2
 
-[node name="EditorButton" type="Button" parent="VBoxContainer" unique_id=1159809246]
-unique_name_in_owner = true
+[node name="ButtonList" type="VBoxContainer" parent="MarginContainer/MenuPanel/ContentContainer/PaddingMargin/InnerVBox" unique_id=851677062]
 layout_mode = 2
+theme_override_constants/separation = 12
 
-[node name="QuitButton" type="Button" parent="VBoxContainer" unique_id=519683043]
+[node name="PlayButton" type="Button" parent="MarginContainer/MenuPanel/ContentContainer/PaddingMargin/InnerVBox/ButtonList" unique_id=1305171138]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 48)
 layout_mode = 2
+theme_override_colors/font_color = Color(0.8, 0.95, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_normal")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_btn_pressed")
+theme_override_styles/hover = SubResource("StyleBoxFlat_btn_hover")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_focus")
+text = "LAUNCH GAME"
+
+[node name="EditorButton" type="Button" parent="MarginContainer/MenuPanel/ContentContainer/PaddingMargin/InnerVBox/ButtonList" unique_id=889014090]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 48)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.8, 0.95, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_normal")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_btn_pressed")
+theme_override_styles/hover = SubResource("StyleBoxFlat_btn_hover")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_focus")
+text = "CREATURE EDITOR"
+
+[node name="QuitButton" type="Button" parent="MarginContainer/MenuPanel/ContentContainer/PaddingMargin/InnerVBox/ButtonList" unique_id=1321334064]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 48)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.8, 0.95, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBoxFlat_btn_normal")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_btn_pressed")
+theme_override_styles/hover = SubResource("StyleBoxFlat_btn_hover")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_focus")
+text = "ABORT SYSTEM"
