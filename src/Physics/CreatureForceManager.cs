@@ -7,7 +7,7 @@ namespace SpaceSurvival.Physics;
 public class CreatureForceManager
 {
     /// <summary>
-    /// True XPBD Distance Constraint Solver.
+    /// True XPBD Distance Constraint Solver with Compression Hardening.
     /// Handles high velocity, momentum preservation, and physical stiffness independent of tick rate.
     /// </summary>
     public void ApplyRadialSpringForces(Creature creature, float subDelta)
@@ -16,7 +16,7 @@ public class CreatureForceManager
         if (springs.Count == 0) return;
 
         float dt2 = subDelta * subDelta;
-        float globalMult = MathF.Max(creature.GlobalStiffnessMultiplier, 0.0001f);
+        float globalStiffMult = MathF.Max(creature.GlobalStiffnessMultiplier, 0.0001f);
 
         for (int i = 0; i < springs.Count; i++)
         {
@@ -38,8 +38,10 @@ public class CreatureForceManager
 
             if (wSum <= 0f) continue;
 
-            // Evaluate live GlobalStiffnessMultiplier!
-            float effectiveStiffness = spring.BaseStiffness * globalMult;
+            // Compression Hardening: 2.5x stiffness when C < 0 prevents inner cells from crushing flat
+            float compressionMult = (constraintC < 0f) ? 2.5f : 1.0f;
+            float effectiveStiffness = spring.BaseStiffness * globalStiffMult * compressionMult;
+
             float compliance = 1.0f / MathF.Max(effectiveStiffness, 0.0001f);
             float alphaTilde = compliance / dt2;
 

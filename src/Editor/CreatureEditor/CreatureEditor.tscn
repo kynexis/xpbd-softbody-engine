@@ -1,16 +1,16 @@
-[gd_scene load_steps=6 format=3 uid="uid://bh8mhh0sh4lsp"]
+[gd_scene format=3 uid="uid://bh8mhh0sh4lsp"]
 
-[ext_resource type="Script" path="res://src/Editor/CreatureEditor/BlueprintController.cs" id="1_pxqd5"]
-[ext_resource type="Script" path="res://src/Editor/CreatureEditor/EditorRoot.cs" id="1_q68jb"]
-[ext_resource type="Script" path="res://src/Editor/CreatureEditor/DrawingCanvas.cs" id="2_ba0ut"]
-[ext_resource type="Shader" path="res://assets/shaders/editor.gdshader" id="3_ba0ut"]
+[ext_resource type="Script" uid="uid://8lr6u4dkvjv3" path="res://src/Editor/CreatureEditor/BlueprintController.cs" id="1_pxqd5"]
+[ext_resource type="Script" uid="uid://t4vbhc7xui8h" path="res://src/Editor/CreatureEditor/EditorRoot.cs" id="1_q68jb"]
+[ext_resource type="Script" uid="uid://c6x14po2dt0di" path="res://src/Editor/CreatureEditor/DrawingCanvas.cs" id="2_ba0ut"]
+[ext_resource type="Shader" uid="uid://bqru3ry3ioef4" path="res://assets/shaders/editor.gdshader" id="3_ba0ut"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_q68jb"]
 shader = ExtResource("3_ba0ut")
 shader_parameter/scale = 2.5
 shader_parameter/node_size = Vector2(0, 0)
 
-[node name="CreatureEditor" type="Control"]
+[node name="CreatureEditor" type="Control" unique_id=868516023]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -18,10 +18,8 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_q68jb")
-mainScenePath = "res://Main.tscn"
-mainMenuScenePath = "res://src/UI/MainMenu.tscn"
 
-[node name="SubViewportContainer" type="SubViewportContainer" parent="."]
+[node name="SubViewportContainer" type="SubViewportContainer" parent="." unique_id=920024782]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -30,21 +28,21 @@ grow_horizontal = 2
 grow_vertical = 2
 stretch = true
 
-[node name="SubViewport" type="SubViewport" parent="SubViewportContainer"]
+[node name="SubViewport" type="SubViewport" parent="SubViewportContainer" unique_id=97977490]
 handle_input_locally = false
-size = Vector2i(1920, 1080)
+size = Vector2i(1152, 648)
 render_target_update_mode = 4
 
-[node name="BlueprintController" type="Node2D" parent="SubViewportContainer/SubViewport"]
+[node name="BlueprintController" type="Node2D" parent="SubViewportContainer/SubViewport" unique_id=1763699206]
 unique_name_in_owner = true
 script = ExtResource("1_pxqd5")
 
-[node name="DrawingCanvas" type="Node2D" parent="SubViewportContainer/SubViewport/BlueprintController"]
+[node name="DrawingCanvas" type="Node2D" parent="SubViewportContainer/SubViewport/BlueprintController" unique_id=2101413636]
 script = ExtResource("2_ba0ut")
 
-[node name="Camera2D" type="Camera2D" parent="SubViewportContainer/SubViewport/BlueprintController"]
+[node name="Camera2D" type="Camera2D" parent="SubViewportContainer/SubViewport/BlueprintController" unique_id=458706394]
 
-[node name="HexagonMask" type="ColorRect" parent="."]
+[node name="HexagonMask" type="ColorRect" parent="." unique_id=270874287]
 unique_name_in_owner = true
 material = SubResource("ShaderMaterial_q68jb")
 layout_mode = 1
@@ -55,81 +53,81 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="CanvasLayer" type="CanvasLayer" parent="."]
+[node name="CanvasLayer" type="CanvasLayer" parent="." unique_id=541425225]
 
-[node name="Panel" type="Panel" parent="CanvasLayer"]
+[node name="Panel" type="Panel" parent="CanvasLayer" unique_id=301841653]
 offset_right = 220.0
 offset_bottom = 580.0
 mouse_filter = 2
 
-[node name="HBoxContainer" type="HBoxContainer" parent="CanvasLayer/Panel"]
+[node name="HBoxContainer" type="HBoxContainer" parent="CanvasLayer/Panel" unique_id=461006633]
 layout_mode = 0
 offset_right = 220.0
 offset_bottom = 580.0
 
-[node name="VBoxContainer" type="VBoxContainer" parent="CanvasLayer/Panel/HBoxContainer"]
+[node name="VBoxContainer" type="VBoxContainer" parent="CanvasLayer/Panel/HBoxContainer" unique_id=431528486]
 layout_mode = 2
 
-[node name="BasicButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="BasicButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=468847051]
 layout_mode = 2
 text = "Basic Cell"
 
-[node name="HeartButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="HeartButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=1382632320]
 layout_mode = 2
 text = "Heart Cell"
 
-[node name="SpikeButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="SpikeButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=442245081]
 layout_mode = 2
 text = "Spike Cell"
 
-[node name="JetButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="JetButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=2033300994]
 layout_mode = 2
 text = "Jet Cell"
 
-[node name="AbilityTriggerButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="AbilityTriggerButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=297756095]
 layout_mode = 2
 text = "Ability Trigger"
 
-[node name="SeekerButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="SeekerButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=525427398]
 layout_mode = 2
 text = "Seeker"
 
-[node name="LightningButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="LightningButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=1622038819]
 layout_mode = 2
 text = "Lightning"
 
-[node name="HeatPumpButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="HeatPumpButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=533377313]
 layout_mode = 2
 text = "Heat Pump"
 
-[node name="RotateRightButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="RotateRightButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=217212577]
 layout_mode = 2
 text = "Rotate Right"
 
-[node name="RotateLeftButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="RotateLeftButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=1740777855]
 layout_mode = 2
 text = "Rotate Left"
 
-[node name="SymmetryButton" type="CheckButton" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="SymmetryButton" type="CheckButton" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=587322972]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Symmetry"
 
-[node name="SaveButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="SaveButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=1861416104]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Save Blueprint"
 
-[node name="SpawnCreatureButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="SpawnCreatureButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=19293000]
 layout_mode = 2
 text = "Spawn Creature"
 
-[node name="BackButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer"]
+[node name="BackButton" type="Button" parent="CanvasLayer/Panel/HBoxContainer/VBoxContainer" unique_id=543882095]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Main Menu"
 
-[node name="BrushSizeSlider" type="VSlider" parent="CanvasLayer/Panel/HBoxContainer"]
+[node name="BrushSizeSlider" type="VSlider" parent="CanvasLayer/Panel/HBoxContainer" unique_id=71441760]
 layout_mode = 2
 max_value = 5.0
 

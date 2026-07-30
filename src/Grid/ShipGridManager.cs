@@ -12,8 +12,8 @@ namespace SpaceSurvival.Grid;
 [GlobalClass]
 public partial class ShipGridManager : Node2D
 {
-    [Export] public int GridWidth { get; set; } = 32;
-    [Export] public int GridHeight { get; set; } = 32;
+    [Export] public int GridWidth { get; set; } = 64;
+    [Export] public int GridHeight { get; set; } = 64;
     [Export] public float TileSize { get; set; } = 16f;
 
     public ShipGridData Grid { get; private set; } = null!;

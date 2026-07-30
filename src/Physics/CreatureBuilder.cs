@@ -191,6 +191,36 @@ public static class CreatureBuilder
                 }
             }
         }
+        // --- Part 4: Build 3rd-Neighbor Vertebral Spine Springs (Prevents Sharp Kinking) ---
+        foreach (var cellA in creature.Cells)
+        {
+            Vector2I posA = cellA.HexPosition;
+
+            foreach (Vector2I dir in hexNeighborDirections)
+            {
+                // 3 steps in the same axial direction
+                Vector2I posD = posA + (dir * 3);
+
+                if (physicsCells.TryGetValue(posD, out PhysicsCell cellD))
+                {
+                    if (creature.AreCellsConnected(cellA.ID, cellD.ID)) continue;
+
+                    long pairKey = GetPairKey(cellA.ID, cellD.ID);
+                    if (processedPairs.Contains(pairKey)) continue;
+
+                    float unbendA = cellA.Properties.Unbend;
+                    float unbendD = cellD.Properties.Unbend;
+                    float averageUnbend = (unbendA + unbendD) / 2.0f;
+                    
+                    // Spine bracing spring stiffness
+                    float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * 1.5f;
+                    float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellD.LocalBlueprintPosition);
+
+                    creature.AddSpring(cellA, cellD, restingLength, effectiveStiffness);
+                    processedPairs.Add(pairKey);
+                }
+            }
+        }
     }
 
     private static long GetPairKey(int idA, int idB)

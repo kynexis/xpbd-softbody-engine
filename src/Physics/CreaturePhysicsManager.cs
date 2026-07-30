@@ -53,19 +53,16 @@ public partial class CreaturePhysicsManager : Node
 
         if (dataBus != null)
         {
-            // 1. Check in-memory spawn data from editor
             if (dataBus.DataToSpawn != null && dataBus.DataToSpawn.Count > 0)
             {
                 blueprint = dataBus.DataToSpawn;
             }
-            // 2. Otherwise load saved player_creature.json from user storage
             else
             {
                 blueprint = dataBus.LoadBlueprint("player_creature");
             }
         }
 
-        // 3. Fallback to default hex grid if no saved file exists
         if (blueprint == null || blueprint.Count == 0)
         {
             blueprint = CreatureBuilder.CreateLargeBlueprint(5);
@@ -130,19 +127,20 @@ public partial class CreaturePhysicsManager : Node
         {
             // 2a. Apply Steering & Velocity Prediction
             _profStopwatch.Restart();
-            for (int c = 0; c < _creatures.Count; c++)
+            Parallel.For(0, _creatures.Count, c =>
             {
                 var creature = _creatures[c];
                 creature.ApplySteeringForces();
 
-                for (int i = 0; i < creature.Cells.Count; i++)
+                var cells = creature.Cells;
+                for (int i = 0; i < cells.Count; i++)
                 {
-                    creature.Cells[i].IntegrateVelocity(subDelta);
+                    cells[i].IntegrateVelocity(subDelta);
                 }
-            }
+            });
             _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2b. XPBD Internal Springs (Parallelized across CPU threads)
+            // 2b. XPBD Internal Springs
             _profStopwatch.Restart();
             Parallel.For(0, _creatures.Count, c =>
             {
@@ -164,21 +162,21 @@ public partial class CreaturePhysicsManager : Node
 
             // 2d. SDF Environmental Wall Forces
             _profStopwatch.Restart();
-            for (int c = 0; c < _creatures.Count; c++)
+            Parallel.For(0, _creatures.Count, c =>
             {
                 _creatures[c].forceManager.ApplyEnvironmentalForces(_creatures[c], SDF, Grid, TileSize);
-            }
+            });
             _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
 
             // 2e. Velocity Derivation
-            for (int c = 0; c < _creatures.Count; c++)
+            Parallel.For(0, _creatures.Count, c =>
             {
-                var creature = _creatures[c];
-                for (int i = 0; i < creature.Cells.Count; i++)
+                var cells = _creatures[c].Cells;
+                for (int i = 0; i < cells.Count; i++)
                 {
-                    creature.Cells[i].UpdateVelocityFromPosition(subDelta);
+                    cells[i].UpdateVelocityFromPosition(subDelta);
                 }
-            }
+            });
         }
 
         // --- STEP 3: System Updates & GPU MultiMesh Buffer Update ---
@@ -196,7 +194,7 @@ public partial class CreaturePhysicsManager : Node
         {
             _profTimer = 0f;
             int totalCells = _creatures.Count > 0 ? _creatures.Count * _creatures[0].Cells.Count : 0;
-            GD.Print($"=== OPTIMIZED XPBD PROFILER ({_creatures.Count} Creatures | {totalCells} Cells) ===");
+            GD.Print($"=== FULLY MULTI-THREADED XPBD ({_creatures.Count} Creatures | {totalCells} Cells) ===");
             GD.Print($"1. Setup & Steering    : {_timeGridClear:F2} ms");
             GD.Print($"2. XPBD Radial Springs : {_timeSprings:F2} ms");
             GD.Print($"3. Inter-Collisions    : {_timeCollisions:F2} ms");
