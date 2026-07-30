@@ -302,6 +302,7 @@ public partial class PlayerController : Node2D
             }
         }
 
+        // 1. Gather screen-space direction from keys
         Vector2 inputDir = Vector2.Zero;
         if (Input.IsKeyPressed(Key.W)) inputDir.Y -= 1f;
         if (Input.IsKeyPressed(Key.S)) inputDir.Y += 1f;
@@ -311,7 +312,11 @@ public partial class PlayerController : Node2D
         if (inputDir.LengthSquared() > 0f)
         {
             inputDir = inputDir.Normalized();
-            Vector2 desiredPos = Position + inputDir * MoveSpeed * floatDelta;
+
+            // 2. Convert screen-space input direction into local ship coordinate space
+            Vector2 localInputDir = inputDir.Rotated(-_rigidBody.Rotation);
+
+            Vector2 desiredPos = Position + localInputDir * MoveSpeed * floatDelta;
             Position = ResolveWallCollisions(Position, desiredPos);
         }
 
