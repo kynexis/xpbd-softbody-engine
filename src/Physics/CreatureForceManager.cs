@@ -38,9 +38,10 @@ public class CreatureForceManager
 
             if (wSum <= 0f) continue;
 
-            // Compression Hardening: 2.5x stiffness when C < 0 prevents inner cells from crushing flat
             float compressionMult = (constraintC < 0f) ? 2.5f : 1.0f;
-            float effectiveStiffness = spring.BaseStiffness * globalStiffMult * compressionMult;
+            
+            // --- Multiply stiffness by spring.Maturity (15% -> 100% warm-up) ---
+            float effectiveStiffness = spring.BaseStiffness * globalStiffMult * compressionMult * spring.Maturity;
 
             float compliance = 1.0f / MathF.Max(effectiveStiffness, 0.0001f);
             float alphaTilde = compliance / dt2;

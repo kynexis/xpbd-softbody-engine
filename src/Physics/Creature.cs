@@ -168,10 +168,9 @@ public partial class Creature : Node2D
                         CellTypeProperties props = CellProperties.Properties[cellData.Type];
                         Vector2 blueprintPos = HexGrid.HexToWorld(cellData.HexPosition);
 
-                        // Position newly regrown cell oriented to parentCell's current heading
+                        // Use creature's smooth overall body heading (CurrentAngle) instead of local wobble
                         Vector2 blueprintOffset = HexGrid.HexToWorld(dir);
-                        float parentAngle = parentCell.Orientation.Angle();
-                        Vector2 spawnPos = parentCell.Position + blueprintOffset.Rotated(parentAngle);
+                        Vector2 spawnPos = parentCell.Position + blueprintOffset.Rotated(CurrentAngle);
 
                         var newCell = new PhysicsCell(spawnPos, blueprintPos, cellData.HexPosition, cellData.Type, props)
                         {
@@ -216,7 +215,10 @@ public partial class Creature : Node2D
         var existingCellMap = new Dictionary<Vector2I, PhysicsCell>();
         foreach (var c in cells) existingCellMap[c.HexPosition] = c;
 
-        // --- Part 1: Primary 1st-Neighbor Springs ---
+        // Initialize newly regrown springs at 0.15f maturity (15% stiffness warm-up)
+        float regrownMaturity = 0.15f;
+
+        // 1. Primary 1st-Neighbor Springs
         foreach (var dir in hexNeighborDirections)
         {
             Vector2I posB = newCell.HexPosition + dir;
@@ -224,12 +226,12 @@ public partial class Creature : Node2D
             {
                 if (!AreCellsConnected(newCell.ID, cellB.ID))
                 {
-                    AddSpring(newCell, cellB, this);
+                    AddSpring(newCell, cellB, this, maturity: regrownMaturity);
                 }
             }
         }
 
-        // --- Part 2: 2nd-Neighbor Cross-Bracing Springs (Creates Diagonal X-Patterns) ---
+        // 2. 2nd-Neighbor Cross-Bracing Springs
         var cellsToCrossBrace = new List<PhysicsCell> { newCell };
         foreach (var dir in hexNeighborDirections)
         {
@@ -266,12 +268,12 @@ public partial class Creature : Node2D
 
                     float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellC.LocalBlueprintPosition);
 
-                    AddSpring(cellA, cellC, restingLength, effectiveStiffness);
+                    AddSpring(cellA, cellC, restingLength, effectiveStiffness, maturity: regrownMaturity);
                 }
             }
         }
 
-        // --- Part 3: 3rd-Neighbor Vertebral Spine Springs ---
+        // 3. 3rd-Neighbor Vertebral Spine Springs
         foreach (var dir in hexNeighborDirections)
         {
             Vector2I posD1 = newCell.HexPosition + (dir * 3);
@@ -286,7 +288,7 @@ public partial class Creature : Node2D
 
                     float restingLength = newCell.LocalBlueprintPosition.DistanceTo(cellD1.LocalBlueprintPosition);
 
-                    AddSpring(newCell, cellD1, restingLength, effectiveStiffness);
+                    AddSpring(newCell, cellD1, restingLength, effectiveStiffness, maturity: regrownMaturity);
                 }
             }
 
@@ -302,7 +304,7 @@ public partial class Creature : Node2D
 
                     float restingLength = newCell.LocalBlueprintPosition.DistanceTo(cellD2.LocalBlueprintPosition);
 
-                    AddSpring(newCell, cellD2, restingLength, effectiveStiffness);
+                    AddSpring(newCell, cellD2, restingLength, effectiveStiffness, maturity: regrownMaturity);
                 }
             }
         }
@@ -617,7 +619,7 @@ public partial class Creature : Node2D
         cellSet.Add(cell);
     }
 
-    public void AddSpring(PhysicsCell cellA, PhysicsCell cellB, Creature creature, float restingLength = -1f)
+    public void AddSpring(PhysicsCell cellA, PhysicsCell cellB, Creature creature, float restingLength = -1f, float maturity = 1.0f)
     {
         float length = (restingLength == -1f)
             ? cellA.LocalBlueprintPosition.DistanceTo(cellB.LocalBlueprintPosition)
@@ -628,7 +630,7 @@ public partial class Creature : Node2D
         float baseStiffness = (propsA.Stiffness + propsB.Stiffness) / 2.0f;
         float effectiveStiffness = baseStiffness * creature.GlobalStiffnessMultiplier;
 
-        var spring = new PhysicsSpring(cellA, cellB, length, effectiveStiffness);
+        var spring = new PhysicsSpring(cellA, cellB, length, effectiveStiffness, maturity);
         springs.Add(spring);
 
         cellA.ConnectedSprings.Add(spring);
@@ -638,9 +640,9 @@ public partial class Creature : Node2D
         connectedCellPairs.Add(pairKey);
     }
 
-    public void AddSpring(PhysicsCell cellA, PhysicsCell cellB, float restingLength, float baseStiffness)
+    public void AddSpring(PhysicsCell cellA, PhysicsCell cellB, float restingLength, float baseStiffness, float maturity = 1.0f)
     {
-        var spring = new PhysicsSpring(cellA, cellB, restingLength, baseStiffness);
+        var spring = new PhysicsSpring(cellA, cellB, restingLength, baseStiffness, maturity);
         springs.Add(spring);
 
         cellA.ConnectedSprings.Add(spring);

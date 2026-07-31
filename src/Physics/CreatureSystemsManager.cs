@@ -23,6 +23,16 @@ public class CreatureSystemsManager
         
         var cells = creature.Cells;
         var springs = creature.Springs;
+        
+        // Ramp up newly regrown spring maturity over ~0.3 seconds
+        for (int i = 0; i < springs.Count; i++)
+        {
+            var sp = springs[i];
+            if (sp.Maturity < 1.0f)
+            {
+                sp.Maturity = Mathf.Min(1.0f, sp.Maturity + 3.5f * delta);
+            }
+        }
 
         if (cells.Count == 0) return;
 

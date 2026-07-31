@@ -9,7 +9,7 @@ public partial class MiningLaser : Node2D
 {
     [Export] public float LaserRange { get; set; } = 450f;
     [Export] public float MiningDamagePerSec { get; set; } = 45f;
-    [Export] public float LaserHeatPerSec { get; set; } = 400f;
+    [Export] public float LaserHeatPerSec { get; set; } = 40000f;
 
     private bool _isFiring = false;
     private Vector2 _beamStartPos;
