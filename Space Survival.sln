@@ -1,6 +1,6 @@
 ﻿Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio 2012
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Space Survival", "Space Survival.csproj", "{723EFD67-A39B-4C33-8096-DDFB5179E645}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Space Survival", "Space Survival.csproj", "{5A9EC80B-B209-4363-AC5C-6CB943390289}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -9,11 +9,11 @@ Global
 	ExportRelease|Any CPU = ExportRelease|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{723EFD67-A39B-4C33-8096-DDFB5179E645}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{723EFD67-A39B-4C33-8096-DDFB5179E645}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{723EFD67-A39B-4C33-8096-DDFB5179E645}.ExportDebug|Any CPU.ActiveCfg = ExportDebug|Any CPU
-		{723EFD67-A39B-4C33-8096-DDFB5179E645}.ExportDebug|Any CPU.Build.0 = ExportDebug|Any CPU
-		{723EFD67-A39B-4C33-8096-DDFB5179E645}.ExportRelease|Any CPU.ActiveCfg = ExportRelease|Any CPU
-		{723EFD67-A39B-4C33-8096-DDFB5179E645}.ExportRelease|Any CPU.Build.0 = ExportRelease|Any CPU
+		{5A9EC80B-B209-4363-AC5C-6CB943390289}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5A9EC80B-B209-4363-AC5C-6CB943390289}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5A9EC80B-B209-4363-AC5C-6CB943390289}.ExportDebug|Any CPU.ActiveCfg = ExportDebug|Any CPU
+		{5A9EC80B-B209-4363-AC5C-6CB943390289}.ExportDebug|Any CPU.Build.0 = ExportDebug|Any CPU
+		{5A9EC80B-B209-4363-AC5C-6CB943390289}.ExportRelease|Any CPU.ActiveCfg = ExportRelease|Any CPU
+		{5A9EC80B-B209-4363-AC5C-6CB943390289}.ExportRelease|Any CPU.Build.0 = ExportRelease|Any CPU
 	EndGlobalSection
 EndGlobal

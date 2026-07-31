@@ -10,19 +10,19 @@
     <Content Include="assets\shaders\voltage_glow.gdshader" />
     <Content Include="assets\shaders\voltage_glow.gdshader.uid" />
     <Content Include="Main.tscn" />
-    <Content Include="src\Editor\CreatureEditor\CreatureEditor.tscn" />
-    <Content Include="src\Physics\CellData.cs.uid" />
-    <Content Include="src\Physics\CellProperties.cs.uid" />
-    <Content Include="src\Physics\Creature.cs.uid" />
-    <Content Include="src\Physics\CreatureBuilder.cs.uid" />
-    <Content Include="src\Physics\CreatureForceManager.cs.uid" />
-    <Content Include="src\Physics\CreatureSystemsManager.cs.uid" />
-    <Content Include="src\Physics\CreatureTuningData.cs.uid" />
-    <Content Include="src\Physics\EffectResolver.cs.uid" />
-    <Content Include="src\Physics\HexGrid.cs.uid" />
-    <Content Include="src\Physics\PhysicsCell.cs.uid" />
-    <Content Include="src\Physics\PhysicsSpring.cs.uid" />
-    <Content Include="src\Physics\SpatialGrid.cs.uid" />
+    <Content Include="src\Core\CellData.cs.uid" />
+    <Content Include="src\Core\CellProperties.cs.uid" />
+    <Content Include="src\Core\HexGrid.cs.uid" />
+    <Content Include="src\Core\SpatialGrid.cs.uid" />
+    <Content Include="src\CreatureEditor\CreatureEditor.tscn" />
+    <Content Include="src\Creatures\Creature.cs.uid" />
+    <Content Include="src\Creatures\CreatureBuilder.cs.uid" />
+    <Content Include="src\Creatures\CreatureSystemsManager.cs.uid" />
+    <Content Include="src\Creatures\CreatureTuningData.cs.uid" />
+    <Content Include="src\Creatures\EffectResolver.cs.uid" />
+    <Content Include="src\Creatures\Physics\CreatureForceManager.cs.uid" />
+    <Content Include="src\Creatures\Physics\PhysicsCell.cs.uid" />
+    <Content Include="src\Creatures\Physics\PhysicsSpring.cs.uid" />
     <Content Include="src\UI\MainMenu.tscn" />
   </ItemGroup>
 </Project>

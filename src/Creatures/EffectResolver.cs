@@ -1,5 +1,6 @@
 using Godot;
 
+namespace SpaceSurvival.Creatures;
 public static class EffectResolver
 {
 	// These constants define our interaction matrix.

@@ -1,6 +1,9 @@
 using Godot;
 using System.Collections.Generic;
-using SpaceSurvival.Physics;
+using SpaceSurvival.Core;
+using SpaceSurvival.Creatures.Physics;
+
+namespace SpaceSurvival.Creatures;
 
 public enum Team
 {
@@ -19,7 +22,6 @@ public partial class Creature : Node2D
     [Export] public float WallCollisionStiffness { get; set; } = 0.35f;
 
     [ExportGroup("Locomotion & Drag")]
-    [Export] public float TurnSensitivity { get; set; } = 1.0f;
     [Export] public float GlobalSwimSpeedMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalTurnSpeedMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalDragMultiplier { get; set; } = 1.0f;
@@ -29,23 +31,33 @@ public partial class Creature : Node2D
     [Export] public float GlobalRadiusMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalStiffnessMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalUnbendMultiplier { get; set; } = 1.0f;
-    
-    [ExportGroup("Debug Toggles")]
-    [Export] public bool DebugDrawCellOrientations { get; set; }
-    [Export] public bool DebugDrawRadialSprings { get; set; }
 
     [ExportGroup("Regrowth System")]
     [Export] public float BlueprintRegrowthDelay { get; set; } = 10.0f;
     public float CombatRegrowthTimer { get; set; } = 0f;
-
-    // Original Blueprint Memory
-    public Dictionary<Vector2I, CellData> OriginalBlueprint { get; set; } = new();
-
+    
+    [ExportGroup("Player")]
+    [Export] 
+    public bool IsPlayerControlled 
+    { 
+        get => _isPlayerControlled;
+        set => SetPlayerControlled(value);
+    }
+    [Export] public float TurnSensitivity { get; set; } = 1.0f;
+    
+    [ExportGroup("Debug Toggles")]
+    [Export] public bool DebugDrawCellOrientations { get; set; }
+    [Export] public bool DebugDrawRadialSprings { get; set; }
+    
     private readonly List<PhysicsCell> cells = new();
     private readonly List<PhysicsSpring> springs = new();
     private readonly HashSet<PhysicsCell> cellSet = new();
     private readonly List<PhysicsCell> severedCells = new();
     
+    private Camera2D _playerCamera;
+    private bool _isPlayerControlled = false;
+    
+    public Dictionary<Vector2I, CellData> OriginalBlueprint { get; set; } = new();
     public CreatureForceManager forceManager = new();
     public CreatureSystemsManager systemsManager = new();
     public SpatialGrid CollisionGrid { get; set; }
@@ -123,6 +135,32 @@ public partial class Creature : Node2D
         };
 
         AddChild(multiMeshInstance);
+    }
+    
+    public void SetPlayerControlled(bool enabled)
+    {
+        _isPlayerControlled = enabled;
+
+        if (enabled)
+        {
+            if (_playerCamera == null)
+            {
+                _playerCamera = new Camera2D
+                {
+                    Name = "CreatureCamera",
+                    Zoom = new Vector2(1.0f, 1.0f),
+                    PositionSmoothingEnabled = true, // Smooth camera movement
+                    PositionSmoothingSpeed = 8.0f
+                };
+                AddChild(_playerCamera);
+            }
+            _playerCamera.MakeCurrent();
+        }
+        else if (_playerCamera != null)
+        {
+            _playerCamera.QueueFree();
+            _playerCamera = null;
+        }
     }
 
     /// <summary>
@@ -216,7 +254,7 @@ public partial class Creature : Node2D
         foreach (var c in cells) existingCellMap[c.HexPosition] = c;
 
         // Initialize newly regrown springs at 0.15f maturity (15% stiffness warm-up)
-        float regrownMaturity = 0.15f;
+        float regrownMaturity = 0.25f;
 
         // 1. Primary 1st-Neighbor Springs
         foreach (var dir in hexNeighborDirections)
@@ -570,6 +608,22 @@ public partial class Creature : Node2D
         CurrentTurnInput = Mathf.Clamp(cross * 2.5f, -1.0f, 1.0f);
         CurrentThrustInput = (dot > 0.2f) ? Mathf.Clamp(dot, 0.0f, 1.0f) : 0.0f;
     }
+    
+    public void ProcessPlayerWASDInput()
+    {
+        if (!IsPlayerControlled) return;
+
+        float thrust = 0f;
+        if (Input.IsKeyPressed(Key.W)) thrust += 1.0f;
+        if (Input.IsKeyPressed(Key.S)) thrust -= 0.5f;
+
+        float turn = 0f;
+        if (Input.IsKeyPressed(Key.A)) turn -= 1.0f;
+        if (Input.IsKeyPressed(Key.D)) turn += 1.0f;
+
+        CurrentThrustInput = Mathf.Clamp(thrust, 0f, 1f);
+        CurrentTurnInput = Mathf.Clamp(turn, -1f, 1f);
+    }
 
     public void ApplySteeringForces()
     {
@@ -577,36 +631,33 @@ public partial class Creature : Node2D
         if (CurrentThrustInput <= 0f && Mathf.Abs(CurrentTurnInput) <= 0.01f) return;
 
         Vector2 com = GetCenterOfMass();
-        float totalSwimForce = 0;
-        float totalTurnForce = 0;
-        
-        for (int i = 0; i < cells.Count; i++)
-        {
-            var cell = cells[i];
-            totalSwimForce += cell.Properties.SwimSpeed * GlobalSwimSpeedMultiplier;
-            totalTurnForce += cell.Properties.TurnSpeed * GlobalTurnSpeedMultiplier;
-        }
-
-        float swimForcePerCell = totalSwimForce / cells.Count;
-        float turnForcePerCell = (totalTurnForce / cells.Count) * 15f;
         Vector2 creatureForward = ForwardDirection;
 
         for (int i = 0; i < cells.Count; i++)
         {
             var cell = cells[i];
+            var props = cell.Properties;
 
+            // 1. Forward Thrust: Applied along creature heading
             if (CurrentThrustInput > 0f)
             {
-                cell.ApplyForce(creatureForward * CurrentThrustInput * swimForcePerCell);
+                float swimForce = props.SwimSpeed * GlobalSwimSpeedMultiplier;
+                cell.ApplyForce(creatureForward * CurrentThrustInput * swimForce);
             }
 
+            // 2. Turning Torque: Tangential force around COM (creates Rotation, NOT Strafing)
             if (Mathf.Abs(CurrentTurnInput) > 0.01f)
             {
                 Vector2 relativePos = cell.Position - com;
-                if (relativePos.LengthSquared() > 0.001f)
+                float distFromCom = relativePos.Length();
+
+                if (distFromCom > 0.001f)
                 {
-                    Vector2 tangentialDir_CW = new Vector2(-relativePos.Y, relativePos.X).Normalized();
-                    cell.ApplyForce(tangentialDir_CW * CurrentTurnInput * turnForcePerCell * TurnSensitivity);
+                    // Clockwise tangential vector relative to COM (Front pushes Right, Back pushes Left)
+                    Vector2 tangentialDir_CW = new Vector2(-relativePos.Y, relativePos.X) / distFromCom;
+
+                    float turnForce = props.TurnSpeed * GlobalTurnSpeedMultiplier * 15.0f;
+                    cell.ApplyForce(tangentialDir_CW * CurrentTurnInput * turnForce * TurnSensitivity);
                 }
             }
         }
@@ -670,6 +721,42 @@ public partial class Creature : Node2D
         int id1 = (idA < idB) ? idA : idB;
         int id2 = (idA < idB) ? idB : idA;
         return (long)id1 << 32 | (long)id2;
+    }
+    
+    public override void _Process(double delta)
+    {
+        // Keep camera smoothly centered on the soft-body Center of Mass
+        if (_isPlayerControlled && _playerCamera != null)
+        {
+            _playerCamera.GlobalPosition = GetCenterOfMass();
+        }
+    }
+    
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (!_isPlayerControlled || _playerCamera == null) return;
+
+        // --- Camera Zoom In / Zoom Out Controls ---
+        if (@event is InputEventMouseButton wheelEvent && wheelEvent.Pressed)
+        {
+            Vector2 currentZoom = _playerCamera.Zoom;
+
+            if (wheelEvent.ButtonIndex == MouseButton.WheelUp)
+            {
+                currentZoom *= 1.15f; // Zoom in
+                GetViewport().SetInputAsHandled();
+            }
+            else if (wheelEvent.ButtonIndex == MouseButton.WheelDown)
+            {
+                currentZoom *= 0.85f; // Zoom out
+                GetViewport().SetInputAsHandled();
+            }
+
+            // Clamp zoom between 0.3x (wide world view) and 2.5x (close up)
+            float clampedX = Mathf.Clamp(currentZoom.X, 0.3f, 2.5f);
+            float clampedY = Mathf.Clamp(currentZoom.Y, 0.3f, 2.5f);
+            _playerCamera.Zoom = new Vector2(clampedX, clampedY);
+        }
     }
 
     public override void _Draw()

@@ -1,16 +1,16 @@
 using System;
 using Godot;
 
-namespace SpaceSurvival.Core;
+namespace SpaceSurvival.World;
 
-public class ShipSDFData
+public class WorldSDFData
 {
     public int Width { get; }
     public int Height { get; }
 
     private readonly float[] _distances;
 
-    public ShipSDFData(int width, int height)
+    public WorldSDFData(int width, int height)
     {
         Width = width;
         Height = height;
@@ -73,12 +73,12 @@ public class ShipSDFData
         return grad.LengthSquared() > 0.0001f ? grad.Normalized() : Vector2.Zero;
     }
 
-    public void RecalculateFull(ShipGridData grid, int maxRadius = 12)
+    public void RecalculateFull(WorldGridData grid, int maxRadius = 12)
     {
         RecalculateRegion(grid, Width / 2, Height / 2, Math.Max(Width, Height), maxRadius);
     }
 
-    public void RecalculateRegion(ShipGridData grid, int originX, int originY, int searchRadius, int maxRadius = 12)
+    public void RecalculateRegion(WorldGridData grid, int originX, int originY, int searchRadius, int maxRadius = 12)
     {
         int minX = Math.Max(0, originX - searchRadius);
         int maxX = Math.Min(Width - 1, originX + searchRadius);

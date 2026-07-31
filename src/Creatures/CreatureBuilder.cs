@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using Godot;
+using SpaceSurvival.Core;
+using SpaceSurvival.Creatures.Physics;
 
-namespace SpaceSurvival.Physics;
+namespace SpaceSurvival.Creatures;
 
 public static class CreatureBuilder
 {

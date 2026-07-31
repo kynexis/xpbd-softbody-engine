@@ -1,6 +1,7 @@
 using Godot;
 using System.Collections.Generic;
 using System.Text.Json;
+using SpaceSurvival.Core;
 
 namespace SpaceSurvival.UI;
 

@@ -1,5 +1,7 @@
 using Godot;
 
+namespace SpaceSurvival.Core;
+
 // An enum to represent all the different types of cells we can place.
 public enum CellType
 {

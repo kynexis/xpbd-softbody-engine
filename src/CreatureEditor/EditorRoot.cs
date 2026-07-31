@@ -1,8 +1,8 @@
 using Godot;
-using SpaceSurvival.Physics;
+using SpaceSurvival.Core;
 using SpaceSurvival.UI;
 
-namespace SpaceSurvival.Editor.CreatureEditor;
+namespace SpaceSurvival.CreatureEditor;
 
 public partial class EditorRoot : Control
 {

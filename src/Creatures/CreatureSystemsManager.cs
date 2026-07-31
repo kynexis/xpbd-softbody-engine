@@ -1,6 +1,6 @@
 using Godot;
 
-namespace SpaceSurvival.Physics;
+namespace SpaceSurvival.Creatures;
 
 public class CreatureSystemsManager
 {

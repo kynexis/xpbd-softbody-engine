@@ -1,5 +1,7 @@
 using Godot;
 
+namespace SpaceSurvival.Creatures.Physics;
+
 public class PhysicsSpring
 {
     public PhysicsCell CellA { get; private set; }
@@ -21,3 +23,5 @@ public class PhysicsSpring
         BlueprintAngle = blueprintVec.Angle();
     }
 }
+
+

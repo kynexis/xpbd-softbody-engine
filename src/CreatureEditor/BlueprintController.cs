@@ -1,10 +1,10 @@
-using Godot;
 using System.Collections.Generic;
 using System.Linq;
-using SpaceSurvival.Physics;
+using Godot;
+using SpaceSurvival.Core;
 using SpaceSurvival.UI;
 
-namespace SpaceSurvival.Editor.CreatureEditor;
+namespace SpaceSurvival.CreatureEditor;
 
 public partial class BlueprintController : Node2D
 {

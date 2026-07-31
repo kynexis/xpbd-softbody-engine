@@ -1,6 +1,9 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using SpaceSurvival.Creatures.Physics;
+
+namespace SpaceSurvival.Core;
 
 public class SpatialGrid
 {

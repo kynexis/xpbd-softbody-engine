@@ -1,8 +1,8 @@
-using Godot;
 using System.Collections.Generic;
-using SpaceSurvival.Physics;
+using Godot;
+using SpaceSurvival.Core;
 
-namespace SpaceSurvival.Editor.CreatureEditor;
+namespace SpaceSurvival.CreatureEditor;
 
 public partial class DrawingCanvas : Node2D
 {

@@ -1,8 +1,9 @@
 using System;
 using Godot;
 using SpaceSurvival.Core;
+using SpaceSurvival.World;
 
-namespace SpaceSurvival.Physics;
+namespace SpaceSurvival.Creatures.Physics;
 
 public class CreatureForceManager
 {
@@ -107,7 +108,7 @@ public class CreatureForceManager
     /// Smooth Quadratic SDF Wall Solver with Neighbor Shock Absorption.
     /// Distributes normal velocity dampening to connected inner nodes to prevent crushing surface cells.
     /// </summary>
-    public void ApplyEnvironmentalForces(Creature creature, ShipSDFData sdf, ShipGridData grid, float tileSize)
+    public void ApplyEnvironmentalForces(Creature creature, WorldSDFData sdf, WorldGridData grid, float tileSize)
     {
         var cells = creature.Cells;
         if (cells.Count == 0) return;
@@ -164,14 +165,48 @@ public class CreatureForceManager
                     cell.PreviousPosition += hardCorrection;
                 }
             }
+        }
+        // 4. Per-Cell Surface Fluid Drag
+        Vector2 waterVelocity = Vector2.Zero; // Can be updated later for water currents!
 
-            // 4. Surface Drag
-            if (cell.Velocity.LengthSquared() > 0f)
+        for (int i = 0; i < cells.Count; i++)
+        {
+            var cell = cells[i];
+
+            // Design Doc: "Cells with faces exposed to the environment are subject to drag."
+            if (!cell.IsSurfaceCell) continue;
+
+            Vector2 relVelocity = cell.Velocity - waterVelocity;
+            float speed = relVelocity.Length();
+
+            if (speed < 0.0001f) continue;
+
+            // Normalized direction of movement through the water
+            Vector2 vDir = relVelocity / speed;
+
+            // The absolute facing direction of the cell
+            Vector2 facing = cell.Orientation; 
+
+            // Design Doc: "Sides facing away from the water velocity don't experience drag"
+            // Dot product > 0 means the cell's face is moving forward into the fluid
+            float dot = facing.Dot(vDir);
+
+            if (dot > 0f)
             {
+                // Trigonometric breakdown of velocity relative to cell face
+                float parallelness = dot; // Cosine of angle
+                float perpendicularness = Mathf.Sqrt(Mathf.Max(0f, 1.0f - dot * dot)); // Sine of angle
+
                 var props = cell.Properties;
-                float baseDrag = (props.DragParallel + props.DragPerpendicular) * 0.5f;
-                float dragCoefficient = baseDrag * creature.GlobalDragMultiplier;
-                cell.ApplyForce(-cell.Velocity * dragCoefficient);
+
+                // Design Doc: Total Drag Coeff = PerpendicularCoeff * Perpendicularness + ParallelCoeff * Parallelness
+                float totalDragCoeff = (props.DragPerpendicular * perpendicularness) 
+                                       + (props.DragParallel * parallelness);
+
+                // Design Doc: Drag Force = - Total Drag Coefficient * Relative Velocity
+                Vector2 dragForce = -vDir * (totalDragCoeff * speed) * creature.GlobalDragMultiplier;
+
+                cell.ApplyForce(dragForce);
             }
         }
     }

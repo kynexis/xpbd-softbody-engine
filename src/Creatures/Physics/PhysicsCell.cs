@@ -1,5 +1,8 @@
 using System.Collections.Generic;
 using Godot;
+using SpaceSurvival.Core;
+
+namespace SpaceSurvival.Creatures.Physics;
 
 public class PhysicsCell
 {
@@ -21,7 +24,6 @@ public class PhysicsCell
     public Vector2 LocalBlueprintPosition { get; private set; }
     public Creature ParentCreature { get; set; }
     public Vector2 Orientation { get; set; } = Vector2.Right;
-    public Vector2 CurlVector { get; set; } = Vector2.Zero;
 
     public bool IsSurfaceCell { get; set; } = false;
     public bool IsSevered { get; set; } = false;

@@ -3,18 +3,18 @@ using System.Diagnostics;
 using System.Threading.Tasks;
 using Godot;
 using SpaceSurvival.Core;
+using SpaceSurvival.World;
 
-namespace SpaceSurvival.Physics;
+namespace SpaceSurvival.Creatures.Physics;
 
 public partial class CreaturePhysicsManager : Node
 {
     private readonly List<Creature> _creatures = new();
     private readonly SpatialGrid _spatialGrid = new SpatialGrid(8);
 
-    public ShipGridData Grid { get; private set; } = null!;
-    public ShipSDFData SDF { get; private set; } = null!;
+    public WorldGridData Grid { get; private set; } = null!;
+    public WorldSDFData SDF { get; private set; } = null!;
     public float TileSize { get; set; } = 16f;
-    public Node2D? TargetPlayer { get; set; }
 
     public IReadOnlyList<Creature> Creatures => _creatures;
 
@@ -28,12 +28,11 @@ public partial class CreaturePhysicsManager : Node
     private double _timePhysicsIntegration = 0;
     private double _timeOrientations = 0;
 
-    public void Initialize(ShipGridData grid, ShipSDFData sdf, float tileSize, Node2D? targetPlayer)
+    public void Initialize(WorldGridData grid, WorldSDFData sdf, float tileSize)
     {
         Grid = grid;
         SDF = sdf;
         TileSize = tileSize;
-        TargetPlayer = targetPlayer;
     }
 
     public void SpawnCreature(Node2D parentNode, Vector2 localPosition)
@@ -90,8 +89,6 @@ public partial class CreaturePhysicsManager : Node
         _profStopwatch.Restart();
         _spatialGrid.Clear();
 
-        Vector2 targetPos = TargetPlayer != null ? TargetPlayer.Position : Vector2.Zero;
-
         for (int c = 0; c < _creatures.Count; c++)
         {
             var creature = _creatures[c];
@@ -107,7 +104,6 @@ public partial class CreaturePhysicsManager : Node
             }
 
             creature.UpdateCellOrientations();
-            creature.UpdateAISteering(targetPos);
         }
 
         _timeGridClear = _profStopwatch.Elapsed.TotalMilliseconds;
@@ -128,8 +124,12 @@ public partial class CreaturePhysicsManager : Node
             Parallel.For(0, _creatures.Count, c =>
             {
                 var creature = _creatures[c];
+                if (creature.IsPlayerControlled)
+                {
+                    creature.ProcessPlayerWASDInput();
+                }
                 creature.ApplySteeringForces();
-
+                
                 var cells = creature.Cells;
                 for (int i = 0; i < cells.Count; i++)
                 {
@@ -154,14 +154,6 @@ public partial class CreaturePhysicsManager : Node
                 for (int c = 0; c < _creatures.Count; c++)
                 {
                     _creatures[c].forceManager.ApplyCollisionForces(_creatures[c]);
-                }
-            }
-
-            if (TargetPlayer != null)
-            {
-                for (int c = 0; c < _creatures.Count; c++)
-                {
-                    ApplyPlayerCreatureCollisions(_creatures[c], TargetPlayer);
                 }
             }
             _timeCollisions += _profStopwatch.Elapsed.TotalMilliseconds;
@@ -249,39 +241,6 @@ public partial class CreaturePhysicsManager : Node
             GD.Print($"6. Frame Systems/Draw  : {_timeOrientations:F2} ms");
             GD.Print($"TOTAL SUBSTEP SIM TIME : {(_timeSprings + _timeCollisions + _timeSDF + _timePhysicsIntegration):F2} ms");
             GD.Print("=================================================");
-        }
-    }
-
-    private void ApplyPlayerCreatureCollisions(Creature creature, Node2D playerNode)
-    {
-        if (playerNode is not SpaceSurvival.Player.PlayerController player) return;
-
-        Vector2 playerPos = player.Position;
-        float playerRadius = player.Radius;
-
-        for (int i = 0; i < creature.Cells.Count; i++)
-        {
-            var cell = creature.Cells[i];
-            if (!cell.IsSurfaceCell) continue;
-
-            Vector2 axis = playerPos - cell.Position;
-            float distSq = axis.LengthSquared();
-            float minDist = playerRadius + cell.Radius;
-
-            if (distSq < minDist * minDist && distSq > 0.0001f)
-            {
-                float dist = Mathf.Sqrt(distSq);
-                Vector2 dir = axis / dist;
-                float overlap = minDist - dist;
-
-                player.Position += dir * overlap * 0.5f;
-                cell.Position -= dir * overlap * 0.5f;
-
-                if (creature.Team == Team.Enemy)
-                {
-                    player.Health = Mathf.Max(0f, player.Health - 0.08f);
-                }
-            }
         }
     }
 }

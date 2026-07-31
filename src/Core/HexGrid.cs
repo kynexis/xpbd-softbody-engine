@@ -1,7 +1,7 @@
 using System;
 using Godot;
 
-namespace SpaceSurvival.Physics;
+namespace SpaceSurvival.Core;
 
 /// <summary>
 /// Handles axial-to-world and world-to-axial hex grid coordinate transforms.
