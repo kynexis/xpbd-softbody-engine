@@ -62,29 +62,32 @@ public class CreatureForceManager
     }
 
     /// <summary>
-    /// Soft Inter-Cell Collision Solver (between different creatures).
+    /// Correct XPBD Inter-Creature Surface Collision Solver.
+    /// Modifies Position ONLY so velocity derivation naturally absorbs collision resistance.
     /// </summary>
-    public void ApplyCollisionForces(Creature creature)
+    public void ApplyCollisionForcesBetween(Creature creatureA, Creature creatureB)
     {
-        float collisionStiffness = creature.CellCollisionStiffness;
+        float collisionStiffness = 0.50f; // Smooth XPBD pushback stiffness
 
-        for (int i = 0; i < creature.Cells.Count; i++)
+        var cellsA = creatureA.Cells;
+        for (int i = 0; i < cellsA.Count; i++)
         {
-            var cellA = creature.Cells[i];
+            var cellA = cellsA[i];
             if (!cellA.IsSurfaceCell) continue;
 
-            var nearbyCells = creature.CollisionGrid.GetNearbyCells(cellA);
+            var nearbyCells = creatureA.CollisionGrid.GetNearbyCells(cellA);
 
             for (int j = 0; j < nearbyCells.Count; j++)
             {
                 var cellB = nearbyCells[j];
 
-                if (cellB == null || cellA.ID >= cellB.ID || cellA.ParentCreature == cellB.ParentCreature)
+                // Ensure cellB belongs specifically to creatureB and is a surface cell
+                if (cellB == null || cellB.ParentCreature != creatureB || !cellB.IsSurfaceCell)
                     continue;
 
                 Vector2 axis = cellA.Position - cellB.Position;
                 float distanceSq = axis.LengthSquared();
-                if (distanceSq == 0f) continue;
+                if (distanceSq < 0.0001f) continue;
 
                 float minDistance = cellA.Radius + cellB.Radius;
                 float minDistanceSq = minDistance * minDistance;
@@ -101,9 +104,12 @@ public class CreatureForceManager
 
                     if (wSum > 0f)
                     {
-                        Vector2 correction = direction * overlap * collisionStiffness;
-                        cellA.Position += correction * (wA / wSum);
-                        cellB.Position -= correction * (wB / wSum);
+                        // XPBD Rule: Modify Position ONLY! (Do NOT touch PreviousPosition)
+                        Vector2 correctionA = direction * (overlap * collisionStiffness) * (wA / wSum);
+                        Vector2 correctionB = direction * (overlap * collisionStiffness) * (wB / wSum);
+
+                        cellA.Position += correctionA;
+                        cellB.Position -= correctionB;
                     }
                 }
             }
