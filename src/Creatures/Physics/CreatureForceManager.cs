@@ -8,8 +8,8 @@ namespace SpaceSurvival.Creatures.Physics;
 public class CreatureForceManager
 {
     /// <summary>
-    /// True XPBD Distance Constraint Solver with Compression Hardening.
-    /// Handles high velocity, momentum preservation, and physical stiffness independent of tick rate.
+    /// XPBD Radial Spring Solver with Progressive Non-Linear Compression Hardening.
+    /// Creates a virtual volume constraint that prevents cells from overlapping during heavy wall impacts.
     /// </summary>
     public void ApplyRadialSpringForces(Creature creature, float subDelta)
     {
@@ -39,9 +39,15 @@ public class CreatureForceManager
 
             if (wSum <= 0f) continue;
 
-            float compressionMult = (constraintC < 0f) ? 2.5f : 1.0f;
-            
-            // --- Multiply stiffness by spring.Maturity (15% -> 100% warm-up) ---
+            // Progressive Non-Linear Compression Hardening
+            float compressionMult = 1.0f;
+            if (constraintC < 0f && spring.RestingLength > 0.0001f)
+            {
+                float compressionRatio = currentLength / spring.RestingLength; // e.g. 0.8 down to 0.2
+                // Ramps up stiffness exponentially as cells try to overlap (1x at 100% -> ~8x at 50% -> 20x cap)
+                compressionMult = Mathf.Clamp(Mathf.Pow(1.0f / Mathf.Max(compressionRatio, 0.15f), 2.2f), 1.0f, 20.0f);
+            }
+
             float effectiveStiffness = spring.BaseStiffness * globalStiffMult * compressionMult * spring.Maturity;
 
             float compliance = 1.0f / MathF.Max(effectiveStiffness, 0.0001f);
@@ -56,7 +62,7 @@ public class CreatureForceManager
     }
 
     /// <summary>
-    /// Soft Inter-Cell Collision Solver.
+    /// Soft Inter-Cell Collision Solver (between different creatures).
     /// </summary>
     public void ApplyCollisionForces(Creature creature)
     {
@@ -105,108 +111,116 @@ public class CreatureForceManager
     }
 
     /// <summary>
-    /// Smooth Quadratic SDF Wall Solver with Neighbor Shock Absorption.
-    /// Distributes normal velocity dampening to connected inner nodes to prevent crushing surface cells.
+    /// Force-Based Elastic SDF Wall Solver with Elastic Restitution (Bounce) and Deep Cushioning.
+    /// Eliminates jitter and sticking while preserving natural soft-body rebound.
     /// </summary>
     public void ApplyEnvironmentalForces(Creature creature, WorldSDFData sdf, WorldGridData grid, float tileSize)
     {
         var cells = creature.Cells;
         if (cells.Count == 0) return;
 
-        float wallStiffness = 8000.0f;
-        float wallQuadratic = 16000.0f;
-        float neighborDampeningFraction = 0.4f; // Absorbs 40% of connected inward neighbor momentum
+        float wallStiffness = 3200.0f;
+        float wallQuadratic = 6400.0f;
+        float restitution = 0.40f; // Elastic bounce factor (0.0 = dead stop, 1.0 = perfect trampoline)
 
         for (int i = 0; i < cells.Count; i++)
         {
             var cell = cells[i];
             float distanceInPixels = sdf.GetInterpolatedDistance(cell.Position, tileSize);
 
-            float overlap = cell.Radius - distanceInPixels;
+            // Cushion zone: 2.5x cell radius
+            float cushionRadius = cell.Radius * 2.5f;
+            float cushionOverlap = cushionRadius - distanceInPixels;
 
-            if (overlap > 0f)
+            if (cushionOverlap > 0f)
             {
                 Vector2 normal = sdf.GetInterpolatedGradient(cell.Position, tileSize);
                 if (normal.LengthSquared() < 0.0001f) normal = Vector2.Up;
 
-                // 1. Smooth Quadratic Penalty Force
-                float forceMagnitude = (wallStiffness * overlap) + (wallQuadratic * overlap * overlap);
-                Vector2 ejectionForce = normal * forceMagnitude;
-                cell.ApplyForce(ejectionForce);
-
-                // 2. Inward Velocity Cancellation & Neighbor Shock Absorption
                 float normalVel = cell.Velocity.Dot(normal);
+
+                // --- 1. PROXIMITY CUSHION: Deep momentum propagation across internal cells ---
                 if (normalVel < 0f)
                 {
-                    // Cancel colliding cell's inward velocity vector
-                    Vector2 velocityKill = normal * normalVel;
-                    cell.Velocity -= velocityKill;
+                    float cushionFactor = Mathf.Clamp(cushionOverlap / cushionRadius, 0f, 1f);
+                    
+                    // Decelerate cell smoothly as it enters the cushion buffer
+                    cell.Velocity -= normal * normalVel * cushionFactor * 0.35f;
 
-                    // Distribute velocity dampening to connected 1st-neighbor cells
-                    for (int j = 0; j < cell.ConnectedSprings.Count; j++)
-                    {
-                        var spring = cell.ConnectedSprings[j];
-                        var neighborCell = (spring.CellA == cell) ? spring.CellB : spring.CellA;
-
-                        float neighborNormalVel = neighborCell.Velocity.Dot(normal);
-                        if (neighborNormalVel < 0f)
-                        {
-                            // Softly cushion incoming interior mass
-                            neighborCell.Velocity -= normal * neighborNormalVel * neighborDampeningFraction;
-                        }
-                    }
+                    // Propagate cushion 2 hops deep into connected interior springs
+                    PropagateNeighborDamping(cell, normal, cushionFactor * 0.30f, depth: 2);
                 }
 
-                // 3. Hard Safety Cap for High-Speed Tunneling
-                if (overlap > cell.Radius * 0.4f)
+                // --- 2. PHYSICAL CONTACT & ELASTIC BOUNCE ---
+                float physicalOverlap = cell.Radius - distanceInPixels;
+                if (physicalOverlap > 0f)
                 {
-                    Vector2 hardCorrection = normal * (overlap - cell.Radius * 0.4f);
-                    cell.Position += hardCorrection;
-                    cell.PreviousPosition += hardCorrection;
+                    // Continuous Smooth Repulsion Force
+                    float forceMagnitude = (wallStiffness * physicalOverlap) + (wallQuadratic * physicalOverlap * physicalOverlap);
+                    cell.ApplyForce(normal * forceMagnitude);
+
+                    // Elastic Velocity Reflection (creates snappy wall bounce)
+                    if (normalVel < 0f)
+                    {
+                        // Reflect normal velocity with restitution coefficient
+                        Vector2 velocityReflection = normal * (-(1.0f + restitution) * normalVel);
+                        cell.Velocity += velocityReflection;
+                    }
                 }
             }
         }
-        // 4. Per-Cell Surface Fluid Drag
-        Vector2 waterVelocity = Vector2.Zero; // Can be updated later for water currents!
 
+        // --- 3. Fluid Surface Drag ---
+        Vector2 waterVelocity = Vector2.Zero;
         for (int i = 0; i < cells.Count; i++)
         {
             var cell = cells[i];
-
-            // Design Doc: "Cells with faces exposed to the environment are subject to drag."
             if (!cell.IsSurfaceCell) continue;
 
             Vector2 relVelocity = cell.Velocity - waterVelocity;
             float speed = relVelocity.Length();
-
             if (speed < 0.0001f) continue;
 
-            // Normalized direction of movement through the water
             Vector2 vDir = relVelocity / speed;
-
-            // The absolute facing direction of the cell
             Vector2 facing = cell.Orientation; 
-
-            // Design Doc: "Sides facing away from the water velocity don't experience drag"
-            // Dot product > 0 means the cell's face is moving forward into the fluid
             float dot = facing.Dot(vDir);
 
             if (dot > 0f)
             {
-                // Trigonometric breakdown of velocity relative to cell face
-                float parallelness = dot; // Cosine of angle
-                float perpendicularness = Mathf.Sqrt(Mathf.Max(0f, 1.0f - dot * dot)); // Sine of angle
+                float parallelness = dot;
+                float perpendicularness = Mathf.Sqrt(Mathf.Max(0f, 1.0f - dot * dot));
 
                 var props = cell.Properties;
-
-                // Design Doc: Total Drag Coeff = PerpendicularCoeff * Perpendicularness + ParallelCoeff * Parallelness
                 float totalDragCoeff = (props.DragPerpendicular * perpendicularness) 
                                        + (props.DragParallel * parallelness);
 
-                // Design Doc: Drag Force = - Total Drag Coefficient * Relative Velocity
                 Vector2 dragForce = -vDir * (totalDragCoeff * speed) * creature.GlobalDragMultiplier;
-
                 cell.ApplyForce(dragForce);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Softly cushions interior cells connected via springs to absorb incoming momentum evenly.
+    /// </summary>
+    private void PropagateNeighborDamping(PhysicsCell cell, Vector2 normal, float dampFraction, int depth)
+    {
+        if (depth <= 0 || dampFraction <= 0.01f) return;
+
+        for (int j = 0; j < cell.ConnectedSprings.Count; j++)
+        {
+            var spring = cell.ConnectedSprings[j];
+            var neighborCell = (spring.CellA == cell) ? spring.CellB : spring.CellA;
+
+            float neighborNormalVel = neighborCell.Velocity.Dot(normal);
+            if (neighborNormalVel < 0f)
+            {
+                neighborCell.Velocity -= normal * neighborNormalVel * dampFraction;
+                
+                if (depth > 1)
+                {
+                    PropagateNeighborDamping(neighborCell, normal, dampFraction * 0.5f, depth - 1);
+                }
             }
         }
     }
