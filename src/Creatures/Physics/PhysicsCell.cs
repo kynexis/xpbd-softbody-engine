@@ -24,9 +24,9 @@ public class PhysicsCell
     public Vector2 LocalBlueprintPosition { get; private set; }
     public Creature ParentCreature { get; set; }
     public Vector2 Orientation { get; set; } = Vector2.Right;
-
     public bool IsSurfaceCell { get; set; } = false;
     public bool IsSevered { get; set; } = false;
+    public float SteeringWeight { get; set; } = 1.0f;
 
     // Direct access to connected springs
     public List<PhysicsSpring> ConnectedSprings { get; } = new();

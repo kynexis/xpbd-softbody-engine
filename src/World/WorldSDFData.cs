@@ -85,7 +85,7 @@ public class WorldSDFData
         int minY = Math.Max(0, originY - searchRadius);
         int maxY = Math.Min(Height - 1, originY + searchRadius);
 
-        const float cornerRadius = 0.15f;
+        const float cornerRadius = 0.25f;
 
         for (int y = minY; y <= maxY; y++)
         {

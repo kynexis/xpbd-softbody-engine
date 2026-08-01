@@ -77,10 +77,10 @@ public static class CellProperties
 				// The most basic structural cell. All Cells should be designed around this as a base. 
 				// Think of it as a control and every other cell as modifiers that balance around it.
 				// Mechanical
-				Mass = 10f, Radius = 2.0f, Stiffness = 5000.0f,
+				Mass = 5f, Radius = 2.0f, Stiffness = 10000.0f,
 				DrawColor = new Color(0.5f, 0.7f, 1.0f),
-				SwimSpeed = 500.0f, TurnSpeed = 25.0f, DragParallel = 0.5f, DragPerpendicular = 4f,
-				Friction = 0.2f, Unbend = 5000f, Max_connections = 6, Range = 1,
+				SwimSpeed = 500.0f, TurnSpeed = 25.0f, DragParallel = 0.25f, DragPerpendicular = 8f,
+				Friction = 0.2f, Unbend = 10000f, Max_connections = 6, Range = 1,
 				// Internal
 				BiomassCost = 10f, MaxBiomassStorage = 100f, BiomassRegenRate = 0.1f,
 				BiomassConductivity = 1.0f, HeatConductivity = 1.0f, HeatCapacity = 100f,
@@ -91,10 +91,10 @@ public static class CellProperties
 		{
 			CellType.Heart, new CellTypeProperties {
 				// Mechanical
-				Mass = 7.5f, Radius = 2.0f, Stiffness = 4000f,
+				Mass = 3f, Radius = 2.0f, Stiffness = 7500f,
 				DrawColor = new Color(1.0f, 0.4f, 0.4f),
-				SwimSpeed = 400.0f, TurnSpeed = 20.0f, DragParallel = 0.5f, DragPerpendicular = 2.5f,
-				Friction = 0.2f, Unbend = 4000f, Max_connections = 6, Range = 1,
+				SwimSpeed = 400.0f, TurnSpeed = 20.0f, DragParallel = 0.20f, DragPerpendicular = 6f,
+				Friction = 0.2f, Unbend = 7500f, Max_connections = 6, Range = 1,
 				// Internal
 				BiomassCost = 25f, MaxBiomassStorage = 200f, BiomassRegenRate = 10.0f, // Higher regen
 				BiomassConductivity = 1.0f, HeatConductivity = 1.0f, HeatCapacity = 100f,

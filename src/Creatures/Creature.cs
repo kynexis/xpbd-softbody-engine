@@ -235,6 +235,7 @@ public partial class Creature : Node2D
         if (regrownThisFrame > 0)
         {
             RecalculateSurfaceFlags();
+            CreatureBuilder.CalculateCellSteeringWeights(this);
         }
     }
 
@@ -302,7 +303,7 @@ public partial class Creature : Node2D
                     float unbendA = cellA.Properties.Unbend;
                     float unbendC = cellC.Properties.Unbend;
                     float averageUnbend = (unbendA + unbendC) / 2.0f;
-                    float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 2.0f;
+                    float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 1f;
 
                     float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellC.LocalBlueprintPosition);
 
@@ -322,7 +323,7 @@ public partial class Creature : Node2D
                     float unbendNew = newCell.Properties.Unbend;
                     float unbendD = cellD1.Properties.Unbend;
                     float averageUnbend = (unbendNew + unbendD) / 2.0f;
-                    float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 1.5f;
+                    float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 0.70f;
 
                     float restingLength = newCell.LocalBlueprintPosition.DistanceTo(cellD1.LocalBlueprintPosition);
 
@@ -480,6 +481,7 @@ public partial class Creature : Node2D
         }
 
         RecalculateSurfaceFlags();
+        CreatureBuilder.CalculateCellSteeringWeights(this);
     }
 
     public void UpdateRenderInstances()
@@ -645,7 +647,7 @@ public partial class Creature : Node2D
                 cell.ApplyForce(creatureForward * CurrentThrustInput * swimForce);
             }
 
-            // 2. Turning Torque: Tangential force around COM (creates Rotation, NOT Strafing)
+            // 2. Turning Torque: Tangential force weighted by head-to-tail gradient
             if (Mathf.Abs(CurrentTurnInput) > 0.01f)
             {
                 Vector2 relativePos = cell.Position - com;
@@ -653,11 +655,15 @@ public partial class Creature : Node2D
 
                 if (distFromCom > 0.001f)
                 {
-                    // Clockwise tangential vector relative to COM (Front pushes Right, Back pushes Left)
+                    // Clockwise tangential vector relative to COM
                     Vector2 tangentialDir_CW = new Vector2(-relativePos.Y, relativePos.X) / distFromCom;
 
                     float turnForce = props.TurnSpeed * GlobalTurnSpeedMultiplier * 15.0f;
-                    cell.ApplyForce(tangentialDir_CW * CurrentTurnInput * turnForce * TurnSensitivity);
+                
+                    // MULTIPLY BY CELL STEERING WEIGHT (100% head -> 15% tail)
+                    float weightedTurnForce = turnForce * cell.SteeringWeight;
+
+                    cell.ApplyForce(tangentialDir_CW * CurrentTurnInput * weightedTurnForce * TurnSensitivity);
                 }
             }
         }

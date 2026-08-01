@@ -34,6 +34,44 @@ public static class CreatureBuilder
         return CreateLargeBlueprint(5);
     }
 
+    public static void CalculateCellSteeringWeights(Creature creature)
+    {
+        if (creature.Cells.Count == 0) return;
+
+        // Blueprint forward direction is Up (0, -1) in Godot 2D canvas space
+        Vector2 blueprintForward = Vector2.Up;
+
+        float minDot = float.MaxValue;
+        float maxDot = float.MinValue;
+
+        foreach (var cell in creature.Cells)
+        {
+            float dot = cell.LocalBlueprintPosition.Dot(blueprintForward);
+            if (dot < minDot) minDot = dot;
+            if (dot > maxDot) maxDot = dot;
+        }
+
+        float range = maxDot - minDot;
+
+        // Guard against 1-cell or flat horizontal creatures
+        if (range < 0.001f)
+        {
+            foreach (var cell in creature.Cells)
+            {
+                cell.SteeringWeight = 1.0f;
+            }
+            return;
+        }
+
+        // Assign gradient: 0.15 (tail) -> 1.0 (head)
+        foreach (var cell in creature.Cells)
+        {
+            float dot = cell.LocalBlueprintPosition.Dot(blueprintForward);
+            float normalizedPos = (dot - minDot) / range; // 0.0 at tail, 1.0 at head
+            cell.SteeringWeight = Mathf.Lerp(0.10f, 2.0f, normalizedPos);
+        }
+    }
+
     public static void BuildCreatureFromData(Creature creature, Dictionary<Vector2I, CellData> data)
     {
         if (data == null || data.Count == 0) return;
@@ -127,6 +165,9 @@ public static class CreatureBuilder
             cell.PreviousPosition = cell.Position;
         }
 
+        // Calculate Head-to-Tail steering gradient weights
+        CalculateCellSteeringWeights(creature);
+
         // --- Part 2: Build Primary 1st-Neighbor Springs ---
         var processedPairs = new HashSet<long>();
 
@@ -187,7 +228,7 @@ public static class CreatureBuilder
                     float unbendA = cellA.Properties.Unbend;
                     float unbendC = cellC.Properties.Unbend;
                     float averageUnbend = (unbendA + unbendC) / 2.0f;
-                    float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * 2.0f;
+                    float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * 1f;
 
                     float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellC.LocalBlueprintPosition);
 
@@ -196,14 +237,14 @@ public static class CreatureBuilder
                 }
             }
         }
-        // --- Part 4: Build 3rd-Neighbor Vertebral Spine Springs (Prevents Sharp Kinking) ---
+
+        // --- Part 4: Build 3rd-Neighbor Vertebral Spine Springs ---
         foreach (var cellA in creature.Cells)
         {
             Vector2I posA = cellA.HexPosition;
 
             foreach (Vector2I dir in hexNeighborDirections)
             {
-                // 3 steps in the same axial direction
                 Vector2I posD = posA + (dir * 3);
 
                 if (physicsCells.TryGetValue(posD, out PhysicsCell cellD))
@@ -217,8 +258,7 @@ public static class CreatureBuilder
                     float unbendD = cellD.Properties.Unbend;
                     float averageUnbend = (unbendA + unbendD) / 2.0f;
                     
-                    // Spine bracing spring stiffness
-                    float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * 1.5f;
+                    float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * 0.70f;
                     float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellD.LocalBlueprintPosition);
 
                     creature.AddSpring(cellA, cellD, restingLength, effectiveStiffness);
