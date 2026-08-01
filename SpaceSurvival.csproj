@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Content Include="assets\Backgrounds\Starfield_05-1024x1024.png" />
+    <Content Include="assets\shaders\cave_wall.gdshader" />
     <Content Include="assets\shaders\editor.gdshader" />
     <Content Include="assets\shaders\editor.gdshader.uid" />
     <Content Include="assets\shaders\voltage_glow.gdshader" />

@@ -17,8 +17,9 @@ public partial class WorldGridManager : Node2D
     public WorldSDFData SDF { get; private set; } = null!;
     public CreaturePhysicsManager PhysicsManager { get; private set; } = null!;
 
-    private TileMapLayer _tileMap = null!;
-    private readonly Dictionary<ushort, Vector2I> _tileAtlasMap = new();
+    private ColorRect _sdfVisualRect = null!;
+    private ShaderMaterial _sdfMaterial = null!;
+    private ImageTexture _sdfTexture = null!;
 
     private bool _showSDFDebug = false;
 
@@ -29,90 +30,59 @@ public partial class WorldGridManager : Node2D
         Grid = new WorldGridData(GridWidth, GridHeight);
         SDF = new WorldSDFData(GridWidth, GridHeight);
 
-        CreateTileMapLayer();
-        SetupPlaceholderAtlas();
-
-        // 1. Generate procedural cave map
         GenerateProceduralCavern();
-
-        // 2. Compute Signed Distance Field for wall collision forces
         SDF.RecalculateFull(Grid);
 
-        // 3. Attach CreaturePhysicsManager directly to WorldGridManager (World Space)
+        SetupSDFShaderVisuals();
+
         PhysicsManager = new CreaturePhysicsManager { Name = "CreaturePhysicsManager" };
         PhysicsManager.Initialize(Grid, SDF, TileSize);
         AddChild(PhysicsManager);
     }
 
-    private void CreateTileMapLayer()
+    private void SetupSDFShaderVisuals()
     {
-        _tileMap = new TileMapLayer { Name = "WorldTileMap" };
-        AddChild(_tileMap);
-
-        var texture = CreatePlaceholderTexture();
-        var tileSet = new TileSet 
-        { 
-            TileSize = new Vector2I((int)TileSize, (int)TileSize) 
-        };
-
-        var source = new TileSetAtlasSource
+        var shader = GD.Load<Shader>("res://assets/shaders/cave_wall.gdshader");
+        if (shader == null)
         {
-            Texture = texture,
-            TextureRegionSize = new Vector2I((int)TileSize, (int)TileSize)
-        };
-
-        for (int i = 0; i < 8; i++)
-        {
-            source.CreateTile(new Vector2I(i, 0));
+            GD.PrintErr("Failed to load shader at res://assets/shaders/cave_wall.gdshader");
+            return;
         }
 
-        tileSet.AddSource(source, 0);
-        _tileMap.TileSet = tileSet;
-    }
+        _sdfMaterial = new ShaderMaterial { Shader = shader };
+        _sdfTexture = SDF.CreateSDFTexture();
+        _sdfMaterial.SetShaderParameter("sdf_texture", _sdfTexture);
 
-    private ImageTexture CreatePlaceholderTexture()
-    {
-        int size = (int)TileSize;
-        int cols = 8;
-        var image = Image.CreateEmpty(cols * size, size, false, Image.Format.Rgba8);
-
-        var colors = new Color[]
+        _sdfVisualRect = new ColorRect
         {
-            new Color(0f, 0f, 0f, 0f),           // 0: Transparent Air / Open Space
-            new Color(0.25f, 0.28f, 0.35f),     // 1: Cave Wall (Grey Rock)
-            new Color(0.15f, 0.65f, 0.40f),     // 2: Nutrient Rock (Teal/Green)
-            new Color(0.85f, 0.20f, 0.15f),     // 3: Acid Pool (Red)
-            new Color(0.20f, 0.50f, 0.90f)      // 4: Fluid Vent (Blue)
+            Name = "SDFWallRenderer",
+            Position = Vector2.Zero,
+            Size = new Vector2(GridWidth * TileSize, GridHeight * TileSize),
+            Material = _sdfMaterial,
+            ZIndex = -1
         };
 
-        for (int i = 0; i < cols; i++)
-        {
-            Color col = (i < colors.Length) ? colors[i] : Colors.Magenta;
-            for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-                image.SetPixel(i * size + x, y, col);
-        }
-
-        return ImageTexture.CreateFromImage(image);
+        AddChild(_sdfVisualRect);
     }
 
-    private void SetupPlaceholderAtlas()
+    public void RefreshSDF()
     {
-        for (ushort i = 0; i < 8; i++)
-            _tileAtlasMap[i] = new Vector2I(i, 0);
+        SDF.RecalculateFull(Grid);
+        _sdfTexture = SDF.CreateSDFTexture();
+        _sdfMaterial?.SetShaderParameter("sdf_texture", _sdfTexture);
     }
 
     /// <summary>
-    /// Generates large, widely-spaced islands with open water/channels.
+    /// Generates smooth, continuous island shapes with wide navigable open water.
     /// </summary>
     public void GenerateProceduralCavern(int seed = 1337)
     {
-        var noise = new FastNoiseLite();
-        noise.Seed = seed;
-        noise.NoiseType = FastNoiseLite.NoiseTypeEnum.Simplex;
-    
-        // --- KEY CHANGE 1: Lower frequency = much larger islands & wider channels ---
-        noise.Frequency = 0.015f; 
+        var noise = new FastNoiseLite
+        {
+            Seed = seed,
+            NoiseType = FastNoiseLite.NoiseTypeEnum.Simplex,
+            Frequency = 0.012f // Lower frequency = larger islands and wider open water
+        };
 
         int borderThickness = 3;
 
@@ -130,44 +100,16 @@ public partial class WorldGridManager : Node2D
 
                 float sample = noise.GetNoise2D(x, y);
 
-                // --- KEY CHANGE 2: Higher thresholds = ~80% open water space ---
-                if (sample > 0.35f)
+                // Clean single threshold: sample > 0.18 is solid wall, otherwise open water
+                if (sample > 0.18f)
                 {
                     Grid.SetTile(x, y, GridTile.CreateCaveWall());
-                }
-                else if (sample < -0.40f)
-                {
-                    Grid.SetTile(x, y, GridTile.CreateNutrientRock());
                 }
                 else
                 {
                     Grid.SetTile(x, y, GridTile.Empty);
                 }
             }
-        }
-
-        SyncVisuals();
-    }
-
-    public void SyncVisuals()
-    {
-        var dirtyCells = Grid.FlushDirtyCells();
-
-        foreach (var cell in dirtyCells)
-        {
-            var tile = Grid.GetTile(cell.X, cell.Y);
-
-            if (tile.IsEmpty)
-            {
-                _tileMap.SetCell(cell, -1);
-                continue;
-            }
-
-            Vector2I atlasPos = _tileAtlasMap.TryGetValue(tile.TileTypeId, out var mapped)
-                ? mapped
-                : new Vector2I(1, 0);
-
-            _tileMap.SetCell(cell, 0, atlasPos, alternativeTile: tile.Rotation);
         }
     }
 
@@ -191,11 +133,6 @@ public partial class WorldGridManager : Node2D
                 SpawnCreature(mouseWorld);
             }
         }
-    }
-
-    public override void _Process(double delta)
-    {
-        SyncVisuals();
     }
 
     public override void _Draw()
