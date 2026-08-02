@@ -1,35 +1,29 @@
 using Godot;
 using System;
 using System.Collections.Generic;
-using SpaceSurvival.Creatures.Physics;
 
 namespace SpaceSurvival.Core;
 
 public class SpatialGrid
 {
-    private readonly Dictionary<int, List<PhysicsCell>> grid = new();
-    private readonly List<List<PhysicsCell>> listPool = new();
+    private readonly Dictionary<int, List<int>> grid = new();
+    private readonly List<List<int>> listPool = new();
     private readonly int cellSize;
 
-    // Thread-Local Cache: Every CPU worker thread gets its own private query list!
-    // This prevents Parallel.For threads from stepping on each other's cache.
     [ThreadStatic]
-    private static List<PhysicsCell>? threadLocalQueryCache;
+    private static List<int>? threadLocalQueryCache;
 
     public SpatialGrid(int size)
     {
         cellSize = size;
     }
 
-    private int GetHash(int x, int y)
-    {
-        return x * 92837111 ^ y * 689287499;
-    }
+    private int GetHash(int x, int y) => x * 92837111 ^ y * 689287499;
 
-    public void RegisterCell(PhysicsCell cell)
+    public void RegisterCell(int cellIndex, Vector2 position)
     {
-        int gridX = (int)(cell.Position.X / cellSize);
-        int gridY = (int)(cell.Position.Y / cellSize);
+        int gridX = (int)(position.X / cellSize);
+        int gridY = (int)(position.Y / cellSize);
         int key = GetHash(gridX, gridY);
 
         if (!grid.TryGetValue(key, out var cellList))
@@ -43,24 +37,20 @@ public class SpatialGrid
             }
             else
             {
-                cellList = new List<PhysicsCell>(16);
+                cellList = new List<int>(16);
             }
             grid[key] = cellList;
         }
-        cellList.Add(cell);
+        cellList.Add(cellIndex);
     }
 
-    /// <summary>
-    /// Thread-safe, zero-allocation spatial query.
-    /// </summary>
-    public List<PhysicsCell> GetNearbyCells(PhysicsCell cell)
+    public List<int> GetNearbyCells(Vector2 position)
     {
-        // Lazily initialize a thread-private list for whichever CPU core is running this query
-        threadLocalQueryCache ??= new List<PhysicsCell>(256);
+        threadLocalQueryCache ??= new List<int>(256);
         threadLocalQueryCache.Clear();
 
-        int gridX = (int)(cell.Position.X / cellSize);
-        int gridY = (int)(cell.Position.Y / cellSize);
+        int gridX = (int)(position.X / cellSize);
+        int gridY = (int)(position.Y / cellSize);
 
         for (int x = gridX - 1; x <= gridX + 1; x++)
         {

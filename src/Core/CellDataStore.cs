@@ -1,0 +1,178 @@
+using Godot;
+using System;
+using SpaceSurvival.Core;
+
+namespace SpaceSurvival.Creatures.Physics;
+
+public class CellDataStore
+{
+    public int Capacity { get; private set; }
+    public int Count { get; set; } = 0;
+
+    // --- HOT PHYSICS (480 Hz Substep Loop) ---
+    public Vector2[] Position;
+    public Vector2[] PreviousPosition;
+    public Vector2[] Velocity;
+    public Vector2[] Acceleration;
+    public Vector2[] Orientation;
+    public float[] Mass;
+    public float[] InvMass;          // Precomputed 1.0f / Mass
+    public float[] Radius;
+    public float[] SteeringWeight;
+    public bool[] IsSurfaceCell;
+    public bool[] IsSevered;
+
+    // --- WARM SYSTEMS (60 Hz Frame Loop) ---
+    public float[] Health;
+    public float[] Temperature;
+    public float[] Voltage;
+    public float[] DamageCooldownTimer;
+    public float[] HealthDelta;
+    public float[] TemperatureDelta;
+    public float[] VoltageDelta;
+
+    // --- COLD METADATA & BLUEPRINT ---
+    public int[] ParentCreatureId;
+    public Vector2I[] HexPosition;
+    public CellType[] Type;
+    public Vector2[] LocalBlueprintPosition;
+
+    public CellDataStore(int initialCapacity = 8192)
+    {
+        Capacity = initialCapacity;
+        AllocateArrays(initialCapacity);
+    }
+
+    private void AllocateArrays(int capacity)
+    {
+        Position = new Vector2[capacity];
+        PreviousPosition = new Vector2[capacity];
+        Velocity = new Vector2[capacity];
+        Acceleration = new Vector2[capacity];
+        Orientation = new Vector2[capacity];
+        Mass = new float[capacity];
+        InvMass = new float[capacity];
+        Radius = new float[capacity];
+        SteeringWeight = new float[capacity];
+        IsSurfaceCell = new bool[capacity];
+        IsSevered = new bool[capacity];
+
+        Health = new float[capacity];
+        Temperature = new float[capacity];
+        Voltage = new float[capacity];
+        DamageCooldownTimer = new float[capacity];
+        HealthDelta = new float[capacity];
+        TemperatureDelta = new float[capacity];
+        VoltageDelta = new float[capacity];
+
+        ParentCreatureId = new int[capacity];
+        HexPosition = new Vector2I[capacity];
+        Type = new CellType[capacity];
+        LocalBlueprintPosition = new Vector2[capacity];
+    }
+
+    public void EnsureCapacity(int requiredCount)
+    {
+        if (requiredCount <= Capacity) return;
+
+        int newCapacity = Math.Max(Capacity * 2, requiredCount);
+        
+        Array.Resize(ref Position, newCapacity);
+        Array.Resize(ref PreviousPosition, newCapacity);
+        Array.Resize(ref Velocity, newCapacity);
+        Array.Resize(ref Acceleration, newCapacity);
+        Array.Resize(ref Orientation, newCapacity);
+        Array.Resize(ref Mass, newCapacity);
+        Array.Resize(ref InvMass, newCapacity);
+        Array.Resize(ref Radius, newCapacity);
+        Array.Resize(ref SteeringWeight, newCapacity);
+        Array.Resize(ref IsSurfaceCell, newCapacity);
+        Array.Resize(ref IsSevered, newCapacity);
+
+        Array.Resize(ref Health, newCapacity);
+        Array.Resize(ref Temperature, newCapacity);
+        Array.Resize(ref Voltage, newCapacity);
+        Array.Resize(ref DamageCooldownTimer, newCapacity);
+        Array.Resize(ref HealthDelta, newCapacity);
+        Array.Resize(ref TemperatureDelta, newCapacity);
+        Array.Resize(ref VoltageDelta, newCapacity);
+
+        Array.Resize(ref ParentCreatureId, newCapacity);
+        Array.Resize(ref HexPosition, newCapacity);
+        Array.Resize(ref Type, newCapacity);
+        Array.Resize(ref LocalBlueprintPosition, newCapacity);
+
+        Capacity = newCapacity;
+    }
+
+    public int AddCell(Vector2 startPos, Vector2 localBpPos, Vector2I hexPos, CellType type, CellTypeProperties props, int creatureId)
+    {
+        EnsureCapacity(Count + 1);
+        int idx = Count;
+
+        Position[idx] = startPos;
+        PreviousPosition[idx] = startPos;
+        Velocity[idx] = Vector2.Zero;
+        Acceleration[idx] = Vector2.Zero;
+        Orientation[idx] = Vector2.Right;
+        
+        Mass[idx] = props.Mass;
+        InvMass[idx] = props.Mass > 0f ? 1.0f / props.Mass : 0f;
+        Radius[idx] = props.Radius;
+        SteeringWeight[idx] = 1.0f;
+        IsSurfaceCell[idx] = false;
+        IsSevered[idx] = false;
+
+        Health[idx] = 1.0f;
+        Temperature[idx] = 20.0f;
+        Voltage[idx] = 0.0f;
+        DamageCooldownTimer[idx] = 0.0f;
+        HealthDelta[idx] = 0.0f;
+        TemperatureDelta[idx] = 0.0f;
+        VoltageDelta[idx] = 0.0f;
+
+        ParentCreatureId[idx] = creatureId;
+        HexPosition[idx] = hexPos;
+        Type[idx] = type;
+        LocalBlueprintPosition[idx] = localBpPos;
+
+        Count++;
+        return idx;
+    }
+
+    /// <summary>
+    /// O(1) Swap-and-Pop deletion to keep hot arrays contiguous.
+    /// Returns the original index of the cell that was moved into slot indexToRemove.
+    /// </summary>
+    public int RemoveAtSwapPop(int indexToRemove)
+    {
+        int lastIndex = Count - 1;
+        if (indexToRemove < lastIndex)
+        {
+            Position[indexToRemove] = Position[lastIndex];
+            PreviousPosition[indexToRemove] = PreviousPosition[lastIndex];
+            Velocity[indexToRemove] = Velocity[lastIndex];
+            Acceleration[indexToRemove] = Acceleration[lastIndex];
+            Orientation[indexToRemove] = Orientation[lastIndex];
+            Mass[indexToRemove] = Mass[lastIndex];
+            InvMass[indexToRemove] = InvMass[lastIndex];
+            Radius[indexToRemove] = Radius[lastIndex];
+            SteeringWeight[indexToRemove] = SteeringWeight[lastIndex];
+            IsSurfaceCell[indexToRemove] = IsSurfaceCell[lastIndex];
+            IsSevered[indexToRemove] = IsSevered[lastIndex];
+
+            Health[indexToRemove] = Health[lastIndex];
+            Temperature[indexToRemove] = Temperature[lastIndex];
+            Voltage[indexToRemove] = Voltage[lastIndex];
+            DamageCooldownTimer[indexToRemove] = DamageCooldownTimer[lastIndex];
+
+            ParentCreatureId[indexToRemove] = ParentCreatureId[lastIndex];
+            HexPosition[indexToRemove] = HexPosition[lastIndex];
+            Type[indexToRemove] = Type[lastIndex];
+            LocalBlueprintPosition[indexToRemove] = LocalBlueprintPosition[lastIndex];
+        }
+
+        Count--;
+        return lastIndex;
+    }
+}

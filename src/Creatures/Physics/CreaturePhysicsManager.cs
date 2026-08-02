@@ -11,13 +11,19 @@ public partial class CreaturePhysicsManager : Node
 {
     private readonly List<Creature> _creatures = new();
     private readonly SpatialGrid _spatialGrid = new SpatialGrid(8);
-    private readonly List<PhysicsCell> _allSurfaceCells = new(); // Flat list for multi-threaded collisions
+    private readonly List<int> _allSurfaceCellIndices = new(); 
+
+    // Central Data Stores (Structure of Arrays)
+    public CellDataStore Cells { get; } = new CellDataStore(16384);
+    public SpringDataStore Springs { get; } = new SpringDataStore(65536);
 
     public WorldGridData Grid { get; private set; } = null!;
     public WorldSDFData SDF { get; private set; } = null!;
     public float TileSize { get; set; } = 16f;
 
     public IReadOnlyList<Creature> Creatures => _creatures;
+
+    private int _nextCreatureId = 1; // Unique ID counter
 
     // Profiling Metrics
     private readonly Stopwatch _profStopwatch = new Stopwatch();
@@ -28,6 +34,9 @@ public partial class CreaturePhysicsManager : Node
     private double _timeSDF = 0;
     private double _timePhysicsIntegration = 0;
     private double _timeOrientations = 0;
+
+    private readonly CreatureForceManager _forceManager = new CreatureForceManager();
+    private readonly CreatureSystemsManager _systemsManager = new CreatureSystemsManager();
 
     public void Initialize(WorldGridData grid, WorldSDFData sdf, float tileSize)
     {
@@ -40,6 +49,7 @@ public partial class CreaturePhysicsManager : Node
     {
         var creature = new Creature
         {
+            CreatureId = _nextCreatureId++, // Assign unique ID so collisions distinguish creatures!
             Name = $"Creature_{_creatures.Count}",
             CollisionGrid = _spatialGrid,
             Team = Team.Enemy
@@ -68,14 +78,16 @@ public partial class CreaturePhysicsManager : Node
             blueprint = CreatureBuilder.CreateLargeBlueprint(5);
         }
 
-        CreatureBuilder.BuildCreatureFromData(creature, blueprint);
+        CreatureBuilder.BuildCreatureFromData(creature, blueprint, Cells, Springs);
 
-        Vector2 com = creature.GetCenterOfMass();
+        Vector2 com = creature.GetCenterOfMass(Cells);
         Vector2 offset = localPosition - com;
-        foreach (var cell in creature.Cells)
+        
+        for (int i = 0; i < creature.CellIndices.Count; i++)
         {
-            cell.Position += offset;
-            cell.PreviousPosition += offset;
+            int idx = creature.CellIndices[i];
+            Cells.Position[idx] += offset;
+            Cells.PreviousPosition[idx] += offset;
         }
     }
 
@@ -89,24 +101,21 @@ public partial class CreaturePhysicsManager : Node
         // --- STEP 1: Spatial Grid & Surface Cell Setup ---
         _profStopwatch.Restart();
         _spatialGrid.Clear();
-        _allSurfaceCells.Clear();
+        _allSurfaceCellIndices.Clear();
+
+        int totalCellCount = Cells.Count;
+        for (int i = 0; i < totalCellCount; i++)
+        {
+            if (Cells.IsSurfaceCell[i])
+            {
+                _spatialGrid.RegisterCell(i, Cells.Position[i]);
+                _allSurfaceCellIndices.Add(i);
+            }
+        }
 
         for (int c = 0; c < _creatures.Count; c++)
         {
-            var creature = _creatures[c];
-            if (creature.Cells.Count == 0) continue;
-
-            var creatureCells = creature.Cells;
-            for (int i = 0; i < creatureCells.Count; i++)
-            {
-                if (creatureCells[i].IsSurfaceCell)
-                {
-                    _spatialGrid.RegisterCell(creatureCells[i]);
-                    _allSurfaceCells.Add(creatureCells[i]);
-                }
-            }
-
-            creature.UpdateCellOrientations();
+            _creatures[c].UpdateCellOrientations(Cells);
         }
 
         _timeGridClear = _profStopwatch.Elapsed.TotalMilliseconds;
@@ -124,53 +133,58 @@ public partial class CreaturePhysicsManager : Node
         {
             // 2a. Steering & Velocity Prediction (Parallel)
             _profStopwatch.Restart();
-            Parallel.For(0, _creatures.Count, c =>
+            
+            for (int c = 0; c < _creatures.Count; c++)
             {
                 var creature = _creatures[c];
                 if (creature.IsPlayerControlled)
                 {
-                    creature.ProcessPlayerWASDInput();
+                    creature.ProcessPlayerWASDInput(Cells);
                 }
-                creature.ApplySteeringForces();
-                
-                var cells = creature.Cells;
-                for (int i = 0; i < cells.Count; i++)
-                {
-                    cells[i].IntegrateVelocity(subDelta);
-                }
+                creature.ApplySteeringForces(Cells);
+            }
+
+            Parallel.For(0, totalCellCount, i =>
+            {
+                if (Cells.Mass[i] <= 0f) return;
+
+                Cells.Velocity[i] += Cells.Acceleration[i] * subDelta;
+                Cells.Acceleration[i] = Vector2.Zero;
+                Cells.Velocity[i] *= 0.999f;
+
+                Cells.PreviousPosition[i] = Cells.Position[i];
+                Cells.Position[i] += Cells.Velocity[i] * subDelta;
             });
             _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2b. XPBD Internal Springs (Parallel)
+            // 2b. XPBD Internal Springs (PARALLELIZED PER CREATURE ACROSS CPU THREADS)
             _profStopwatch.Restart();
             Parallel.For(0, _creatures.Count, c =>
             {
                 var creature = _creatures[c];
-                creature.forceManager.ApplyRadialSpringForces(creature, subDelta);
+                _forceManager.ApplyRadialSpringForces(creature.SpringIndices, Springs, Cells, creature.GlobalStiffnessMultiplier, subDelta);
             });
             _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2c. Inter-Creature Collisions (NOW FULLY MULTI-THREADED O(N) SWEEP)
+            // 2c. Inter-Creature Collisions (MULTI-THREADED SWEEP OVER SURFACE CELL INDICES)
             _profStopwatch.Restart();
-            Parallel.For(0, _allSurfaceCells.Count, i =>
+            Parallel.For(0, _allSurfaceCellIndices.Count, indexA =>
             {
-                var cellA = _allSurfaceCells[i];
-                var nearbyCells = _spatialGrid.GetNearbyCells(cellA);
+                int cellA = _allSurfaceCellIndices[indexA];
+                var nearbyIndices = _spatialGrid.GetNearbyCells(Cells.Position[cellA]);
 
-                for (int j = 0; j < nearbyCells.Count; j++)
+                for (int j = 0; j < nearbyIndices.Count; j++)
                 {
-                    var cellB = nearbyCells[j];
+                    int cellB = nearbyIndices[j];
 
-                    // Process pair ONLY if cellB belongs to a DIFFERENT creature
-                    // and cellA.ID < cellB.ID (prevents duplicate checks & thread race conditions)
-                    if (cellB == null || cellA.ParentCreature == cellB.ParentCreature || cellA.ID >= cellB.ID)
+                    if (cellA >= cellB || Cells.ParentCreatureId[cellA] == Cells.ParentCreatureId[cellB])
                         continue;
 
-                    Vector2 axis = cellA.Position - cellB.Position;
+                    Vector2 axis = Cells.Position[cellA] - Cells.Position[cellB];
                     float distanceSq = axis.LengthSquared();
                     if (distanceSq < 0.0001f) continue;
 
-                    float minDistance = cellA.Radius + cellB.Radius;
+                    float minDistance = Cells.Radius[cellA] + Cells.Radius[cellB];
                     float minDistanceSq = minDistance * minDistance;
 
                     if (distanceSq < minDistanceSq)
@@ -179,8 +193,8 @@ public partial class CreaturePhysicsManager : Node
                         Vector2 direction = axis / distance;
                         float overlap = minDistance - distance;
 
-                        float wA = 1f / cellA.Mass;
-                        float wB = 1f / cellB.Mass;
+                        float wA = Cells.InvMass[cellA];
+                        float wB = Cells.InvMass[cellB];
                         float wSum = wA + wB;
 
                         if (wSum > 0f)
@@ -189,75 +203,63 @@ public partial class CreaturePhysicsManager : Node
                             Vector2 correctionA = direction * (overlap * collisionStiffness) * (wA / wSum);
                             Vector2 correctionB = direction * (overlap * collisionStiffness) * (wB / wSum);
 
-                            // Modify Position ONLY (XPBD rule)
-                            cellA.Position += correctionA;
-                            cellB.Position -= correctionB;
+                            Cells.Position[cellA] += correctionA;
+                            Cells.Position[cellB] -= correctionB;
                         }
                     }
                 }
             });
             _timeCollisions += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2d. SDF Environmental Wall Forces (Parallel)
+            // 2d. SDF Environmental Wall Forces
             _profStopwatch.Restart();
-            Parallel.For(0, _creatures.Count, c =>
-            {
-                _creatures[c].forceManager.ApplyEnvironmentalForces(_creatures[c], SDF, Grid, TileSize);
-            });
+            _forceManager.ApplyEnvironmentalForces(Cells, totalCellCount, SDF, Grid, TileSize, 1.0f);
             _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
 
             // 2e. Velocity Derivation (Parallel)
-            Parallel.For(0, _creatures.Count, c =>
+            Parallel.For(0, totalCellCount, i =>
             {
-                var creature = _creatures[c];
-                var cells = creature.Cells;
-                for (int i = 0; i < cells.Count; i++)
+                if (subDelta > 0.00001f)
                 {
-                    cells[i].UpdateVelocityFromPosition(subDelta);
-                }
-
-                var severed = creature.SeveredCells;
-                for (int i = 0; i < severed.Count; i++)
-                {
-                    severed[i].IntegrateVelocity(subDelta);
+                    Cells.Velocity[i] = (Cells.Position[i] - Cells.PreviousPosition[i]) / subDelta;
                 }
             });
         }
 
         // --- STEP 3: System Updates & Segmentation ---
         _profStopwatch.Restart();
+        _systemsManager.UpdateFrameSystems(Cells, Springs, ambientTemperature: 20.0f, (float)delta);
+
         for (int c = _creatures.Count - 1; c >= 0; c--)
         {
             var creature = _creatures[c];
-            creature.systemsManager.UpdateFrameSystems(creature, ambientTemperature: 20.0f, false, (float)delta);
-
             bool cellDestroyed = false;
 
-            for (int i = creature.Cells.Count - 1; i >= 0; i--)
+            for (int i = creature.CellIndices.Count - 1; i >= 0; i--)
             {
-                var cell = creature.Cells[i];
-                if (cell.Health <= 0f)
+                int cellIdx = creature.CellIndices[i];
+                if (Cells.Health[cellIdx] <= 0f)
                 {
-                    creature.RemoveCell(cell);
+                    creature.RemoveCell(cellIdx, Cells, Springs);
                     cellDestroyed = true;
                 }
             }
 
             if (cellDestroyed)
             {
-                creature.CheckAndHandleSegmentation();
+                creature.CheckAndHandleSegmentation(Cells, Springs);
             }
 
-            creature.RegrowBlueprintCells((float)delta);
+            creature.RegrowBlueprintCells(Cells, Springs, (float)delta);
 
-            if (creature.Cells.Count == 0)
+            if (creature.CellIndices.Count == 0)
             {
                 creature.QueueFree();
                 _creatures.RemoveAt(c);
                 continue;
             }
 
-            creature.UpdateRenderInstances();
+            creature.UpdateRenderInstances(Cells);
         }
 
         _timeOrientations = _profStopwatch.Elapsed.TotalMilliseconds;
@@ -265,8 +267,7 @@ public partial class CreaturePhysicsManager : Node
         if (shouldReport)
         {
             _profTimer = 0f;
-            int totalCells = _creatures.Count > 0 ? _creatures.Count * _creatures[0].Cells.Count : 0;
-            GD.Print($"=== FULLY MULTI-THREADED XPBD ({_creatures.Count} Creatures | {totalCells} Cells) ===");
+            GD.Print($"=== FULLY MULTI-THREADED XPBD SoA ({_creatures.Count} Creatures | {totalCellCount} Cells) ===");
             GD.Print($"1. Setup & Steering    : {_timeGridClear:F2} ms");
             GD.Print($"2. XPBD Radial Springs : {_timeSprings:F2} ms");
             GD.Print($"3. Inter-Collisions    : {_timeCollisions:F2} ms");

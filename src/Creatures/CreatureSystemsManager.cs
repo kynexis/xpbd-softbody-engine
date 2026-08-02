@@ -1,4 +1,6 @@
 using Godot;
+using SpaceSurvival.Core;
+using SpaceSurvival.Creatures.Physics;
 
 namespace SpaceSurvival.Creatures;
 
@@ -6,150 +8,124 @@ public class CreatureSystemsManager
 {
     public (Vector2, Vector2)? LastLightningBolt { get; private set; }
 
-    public void UpdateFrameSystems(Creature creature, float ambientTemperature, bool voltageSupplyIsOn, float delta)
+    /// <summary>
+    /// Global system simulation pass operating directly on contiguous SoA buffers.
+    /// </summary>
+    public void UpdateFrameSystems(CellDataStore cells, SpringDataStore springs, float ambientTemperature, float delta)
     {
-        // Decay and despawn passive severed cells (~3 seconds to fade out)
-        var severedList = creature.SeveredCells;
-        for (int i = severedList.Count - 1; i >= 0; i--)
-        {
-            var severedCell = severedList[i];
-            severedCell.Health = Mathf.Max(0f, severedCell.Health - 0.35f * delta);
+        int cellCount = cells.Count;
+        int springCount = springs.Count;
 
-            if (severedCell.Health <= 0f)
-            {
-                severedList.RemoveAt(i);
-            }
-        }
-        
-        var cells = creature.Cells;
-        var springs = creature.Springs;
-        
-        // Ramp up newly regrown spring maturity over ~0.3 seconds
-        for (int i = 0; i < springs.Count; i++)
+        // Step 1: Spring Maturity Ramp-Up & Delta Reset
+        for (int i = 0; i < springCount; i++)
         {
-            var sp = springs[i];
-            if (sp.Maturity < 1.0f)
+            if (springs.Maturity[i] < 1.0f)
             {
-                sp.Maturity = Mathf.Min(1.0f, sp.Maturity + 3.5f * delta);
+                springs.Maturity[i] = Mathf.Min(1.0f, springs.Maturity[i] + 3.5f * delta);
             }
         }
 
-        if (cells.Count == 0) return;
+        if (cellCount == 0) return;
 
-        for (int i = 0; i < cells.Count; i++)
+        for (int i = 0; i < cellCount; i++)
         {
-            var cell = cells[i];
-            cell.HealthDelta = 0f;
-            cell.TemperatureDelta = 0f;
-            cell.VoltageDelta = 0f;
+            cells.HealthDelta[i] = 0f;
+            cells.TemperatureDelta[i] = 0f;
+            cells.VoltageDelta[i] = 0f;
         }
 
         LastLightningBolt = null;
 
-        // Pass 1: Spring-Based Transfers
-        for (int i = 0; i < springs.Count; i++)
+        // Step 2: Spring-Based Transfers (Biomass, Heat, Voltage)
+        for (int i = 0; i < springCount; i++)
         {
-            var spring = springs[i];
-            var cellA = spring.CellA;
-            var cellB = spring.CellB;
-            var propsA = cellA.Properties;
-            var propsB = cellB.Properties;
+            int a = springs.CellAIndex[i];
+            int b = springs.CellBIndex[i];
+
+            CellTypeProperties propsA = CellProperties.Properties[cells.Type[a]];
+            CellTypeProperties propsB = CellProperties.Properties[cells.Type[b]];
 
             // Biomass Transfer
-            float hDiff = cellA.Health - cellB.Health;
-            float bResA = 1f / propsA.BiomassConductivity; 
+            float hDiff = cells.Health[a] - cells.Health[b];
+            float bResA = 1f / propsA.BiomassConductivity;
             float bResB = 1f / propsB.BiomassConductivity;
-            if (bResA + bResB > 0) 
+            if (bResA + bResB > 0)
             {
                 float bCurrent = hDiff / (bResA + bResB);
-                cellA.HealthDelta -= (bCurrent / propsA.MaxBiomassStorage) * delta;
-                cellB.HealthDelta += (bCurrent / propsB.MaxBiomassStorage) * delta;
+                cells.HealthDelta[a] -= (bCurrent / propsA.MaxBiomassStorage) * delta;
+                cells.HealthDelta[b] += (bCurrent / propsB.MaxBiomassStorage) * delta;
             }
 
             // Heat Transfer
-            float tDiff = cellA.Temperature - cellB.Temperature;
-            float hResA = 1f / propsA.HeatConductivity; 
+            float tDiff = cells.Temperature[a] - cells.Temperature[b];
+            float hResA = 1f / propsA.HeatConductivity;
             float hResB = 1f / propsB.HeatConductivity;
-            if (hResA + hResB > 0) 
+            if (hResA + hResB > 0)
             {
                 float hCurrent = tDiff / (hResA + hResB);
-                cellA.TemperatureDelta -= (hCurrent / propsA.HeatCapacity) * delta;
-                cellB.TemperatureDelta += (hCurrent / propsB.HeatCapacity) * delta;
+                cells.TemperatureDelta[a] -= (hCurrent / propsA.HeatCapacity) * delta;
+                cells.TemperatureDelta[b] += (hCurrent / propsB.HeatCapacity) * delta;
             }
 
             // Voltage Transfer
-            float vDiff = cellA.Voltage - cellB.Voltage;
-            float eResA = propsA.InternalResistance; 
+            float vDiff = cells.Voltage[a] - cells.Voltage[b];
+            float eResA = propsA.InternalResistance;
             float eResB = propsB.InternalResistance;
-            if (eResA + eResB > 0) 
+            if (eResA + eResB > 0)
             {
                 float eCurrent = vDiff / (eResA + eResB);
-                cellA.VoltageDelta -= (eCurrent / propsA.ElectricalCapacitance) * delta;
-                cellB.VoltageDelta += (eCurrent / propsB.ElectricalCapacitance) * delta;
+                cells.VoltageDelta[a] -= (eCurrent / propsA.ElectricalCapacitance) * delta;
+                cells.VoltageDelta[b] += (eCurrent / propsB.ElectricalCapacitance) * delta;
             }
         }
 
-        // Pass 2: Per-Cell Effects & Regrowth Delay
-        for (int i = 0; i < cells.Count; i++)
+        // Step 3: Local Ticks, Thermal Overheat & Environmental Cooling
+        for (int i = 0; i < cellCount; i++)
         {
-            var cell = cells[i];
-            var props = cell.Properties;
+            CellTypeProperties props = CellProperties.Properties[cells.Type[i]];
 
-            // Decay damage cooldown timer
-            if (cell.DamageCooldownTimer > 0f)
+            // Severed cells wither and rapidly lose health
+            if (cells.IsSevered[i])
             {
-                cell.DamageCooldownTimer -= delta;
+                cells.HealthDelta[i] -= 0.35f * delta; // Withers in ~2.8s
             }
-            else if (cell.Health < 1.0f) 
-            { 
-                // Regrow health when not actively taking damage
-                cell.HealthDelta += (props.BiomassRegenRate / props.MaxBiomassStorage) * delta; 
+            else
+            {
+                if (cells.DamageCooldownTimer[i] > 0f)
+                {
+                    cells.DamageCooldownTimer[i] -= delta;
+                }
+                else if (cells.Health[i] < 1.0f)
+                {
+                    cells.HealthDelta[i] += (props.BiomassRegenRate / props.MaxBiomassStorage) * delta;
+                }
+
+                // Thermal Overheat & Burn Damage
+                float burnThreshold = 100.0f;
+                if (cells.Temperature[i] > burnThreshold)
+                {
+                    float overHeat = cells.Temperature[i] - burnThreshold;
+                    float burnDamage = (overHeat * 0.8f) * delta;
+                    cells.HealthDelta[i] -= burnDamage / props.MaxBiomassStorage;
+                    cells.DamageCooldownTimer[i] = 2.0f;
+                }
             }
 
             // Environmental Heat Exchange
-            float tempDifference = ambientTemperature - cell.Temperature;
+            float tempDifference = ambientTemperature - cells.Temperature[i];
             float heatTransfer = tempDifference * props.EnvironmentalCooling * delta;
-            cell.TemperatureDelta += heatTransfer / props.HeatCapacity;
-            
-            // Severed cells wither and rapidly lose health
-            if (cell.IsSevered)
-            {
-                cell.HealthDelta -= 0.35f * delta; // Withers and dies in ~2.8 seconds
-            }
-            // Thermal Overheat & Burn Damage
-            else
-            {
-                float burnThreshold = 100.0f;
-                if (cell.Temperature > burnThreshold)
-                {
-                    float overHeat = cell.Temperature - burnThreshold;
-                    float burnDamage = (overHeat * 0.8f) * delta;
-                    cell.HealthDelta -= burnDamage / props.MaxBiomassStorage;
-                    
-                    cell.DamageCooldownTimer = 2.0f;
-                    creature.CombatRegrowthTimer = 0f; // Reset 25s blueprint regrowth timer on damage
-                }
-
-                if (cell.DamageCooldownTimer > 0f)
-                {
-                    cell.DamageCooldownTimer -= delta;
-                }
-                else if (cell.Health < 1.0f) 
-                { 
-                    cell.HealthDelta += (props.BiomassRegenRate / props.MaxBiomassStorage) * delta; 
-                }
-            }
+            cells.TemperatureDelta[i] += heatTransfer / props.HeatCapacity;
 
             // Bleeder Resistance
-            if (cell.Voltage != 0 && props.BleederResistance > 0) 
+            if (cells.Voltage[i] != 0f && props.BleederResistance > 0f)
             {
-                cell.VoltageDelta -= (cell.Voltage / (props.BleederResistance * props.ElectricalCapacitance)) * delta;
+                cells.VoltageDelta[i] -= (cells.Voltage[i] / (props.BleederResistance * props.ElectricalCapacitance)) * delta;
             }
 
-            // Pass 3: Commit Final Values
-            cell.Health = Mathf.Clamp(cell.Health + cell.HealthDelta, 0.0f, 1.0f);
-            cell.Temperature += cell.TemperatureDelta;
-            cell.Voltage += cell.VoltageDelta;
+            // Commit Final Values
+            cells.Health[i] = Mathf.Clamp(cells.Health[i] + cells.HealthDelta[i], 0.0f, 1.0f);
+            cells.Temperature[i] += cells.TemperatureDelta[i];
+            cells.Voltage[i] += cells.VoltageDelta[i];
         }
     }
 }

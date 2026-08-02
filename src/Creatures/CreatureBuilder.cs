@@ -34,87 +34,86 @@ public static class CreatureBuilder
         return CreateLargeBlueprint(5);
     }
 
-    public static void CalculateCellSteeringWeights(Creature creature)
+    public static void CalculateCellSteeringWeights(Creature creature, CellDataStore cells)
     {
-        if (creature.Cells.Count == 0) return;
+        if (creature.CellIndices.Count == 0) return;
 
-        // Blueprint forward direction is Up (0, -1) in Godot 2D canvas space
         Vector2 blueprintForward = Vector2.Up;
 
         float minDot = float.MaxValue;
         float maxDot = float.MinValue;
 
-        foreach (var cell in creature.Cells)
+        for (int i = 0; i < creature.CellIndices.Count; i++)
         {
-            float dot = cell.LocalBlueprintPosition.Dot(blueprintForward);
+            int idx = creature.CellIndices[i];
+            float dot = cells.LocalBlueprintPosition[idx].Dot(blueprintForward);
             if (dot < minDot) minDot = dot;
             if (dot > maxDot) maxDot = dot;
         }
 
         float range = maxDot - minDot;
 
-        // Guard against 1-cell or flat horizontal creatures
         if (range < 0.001f)
         {
-            foreach (var cell in creature.Cells)
+            for (int i = 0; i < creature.CellIndices.Count; i++)
             {
-                cell.SteeringWeight = 1.0f;
+                cells.SteeringWeight[creature.CellIndices[i]] = 1.0f;
             }
             return;
         }
 
-        // Assign gradient: 0.15 (tail) -> 1.0 (head)
-        foreach (var cell in creature.Cells)
+        for (int i = 0; i < creature.CellIndices.Count; i++)
         {
-            float dot = cell.LocalBlueprintPosition.Dot(blueprintForward);
+            int idx = creature.CellIndices[i];
+            float dot = cells.LocalBlueprintPosition[idx].Dot(blueprintForward);
             float normalizedPos = (dot - minDot) / range; // 0.0 at tail, 1.0 at head
-            cell.SteeringWeight = Mathf.Lerp(0.10f, 2.0f, normalizedPos);
+            cells.SteeringWeight[idx] = Mathf.Lerp(0.10f, 2.0f, normalizedPos);
         }
     }
 
-    public static void BuildCreatureFromData(Creature creature, Dictionary<Vector2I, CellData> data)
+    public static void BuildCreatureFromData(Creature creature, Dictionary<Vector2I, CellData> data, CellDataStore cells, SpringDataStore springs)
     {
         if (data == null || data.Count == 0) return;
-        
-        // Save original blueprint on creature for long-term regrowth
+
         creature.OriginalBlueprint = new Dictionary<Vector2I, CellData>(data);
 
-        var physicsCells = new Dictionary<Vector2I, PhysicsCell>();
+        var cellIndicesMap = new Dictionary<Vector2I, int>();
         var connectionCounts = new Dictionary<int, int>();
 
-        Vector2I[] hexNeighborDirections = new Vector2I[]
-        {
-            new Vector2I(1, 0),  new Vector2I(-1, 0),
-            new Vector2I(0, 1),  new Vector2I(0, -1),
-            new Vector2I(1, -1), new Vector2I(-1, 1)
+        Vector2I[] hexNeighborDirections = {
+            new(1, 0),  new(-1, 0),
+            new(0, 1),  new(0, -1),
+            new(1, -1), new(-1, 1)
         };
 
-        // --- Part 1: Instantiate Physics Cells ---
+        // --- Part 1: Instantiate Physics Cells into CellDataStore ---
         foreach (CellData cellData in data.Values)
         {
             CellTypeProperties props = CellProperties.Properties[cellData.Type];
             Vector2 perfectBlueprintPos = HexGrid.HexToWorld(cellData.HexPosition);
 
-            var newCell = new PhysicsCell(Vector2.Zero, perfectBlueprintPos, cellData.HexPosition, cellData.Type, props);
-            
-            newCell.Mass *= creature.GlobalMassMultiplier;
-            newCell.Radius *= creature.GlobalRadiusMultiplier;
+            int cellIdx = cells.AddCell(Vector2.Zero, perfectBlueprintPos, cellData.HexPosition, cellData.Type, props, creature.CreatureId);
 
-            creature.AddCell(newCell);
-            physicsCells[cellData.HexPosition] = newCell;
-            connectionCounts[newCell.ID] = 0;
+            cells.Mass[cellIdx] *= creature.GlobalMassMultiplier;
+            cells.InvMass[cellIdx] = cells.Mass[cellIdx] > 0f ? 1.0f / cells.Mass[cellIdx] : 0f;
+            cells.Radius[cellIdx] *= creature.GlobalRadiusMultiplier;
+
+            creature.CellIndices.Add(cellIdx);
+            creature.CellIndexSet.Add(cellIdx);
+
+            cellIndicesMap[cellData.HexPosition] = cellIdx;
+            connectionCounts[cellIdx] = 0;
         }
 
-        // --- Part 1B: Detect 2-Ring Surface Shell (Outer Surface + Sub-Surface Bumper) ---
+        // --- Part 1B: Detect 2-Ring Surface Shell ---
         var ring1Hexes = new HashSet<Vector2I>();
 
-        // Step 1: Detect Ring 1 (Outermost boundary)
         foreach (CellData cellData in data.Values)
         {
             int neighborCount = 0;
             foreach (var dir in hexNeighborDirections)
             {
-                if (physicsCells.ContainsKey(cellData.HexPosition + dir))
+                if (cellIndicesMap.ContainsKey(cellData.HexPosition + dir))
                 {
                     neighborCount++;
                 }
@@ -126,18 +125,16 @@ public static class CreatureBuilder
             }
         }
 
-        // Step 2: Mark Ring 1 AND Ring 2 (sub-surface) cells as IsSurfaceCell = true
         foreach (CellData cellData in data.Values)
         {
-            PhysicsCell cell = physicsCells[cellData.HexPosition];
+            int cellIdx = cellIndicesMap[cellData.HexPosition];
 
             if (ring1Hexes.Contains(cellData.HexPosition))
             {
-                cell.IsSurfaceCell = true;
+                cells.IsSurfaceCell[cellIdx] = true;
                 continue;
             }
 
-            // Check if adjacent to Ring 1 (Ring 2 sub-surface shell)
             bool isRing2 = false;
             foreach (var dir in hexNeighborDirections)
             {
@@ -148,25 +145,25 @@ public static class CreatureBuilder
                 }
             }
 
-            cell.IsSurfaceCell = isRing2;
+            cells.IsSurfaceCell[cellIdx] = isRing2;
         }
 
         // --- Part 1C: Center Blueprint Positions ---
         Vector2 blueprintCenter = Vector2.Zero;
-        foreach (var cell in creature.Cells)
+        for (int i = 0; i < creature.CellIndices.Count; i++)
         {
-            blueprintCenter += cell.LocalBlueprintPosition;
+            blueprintCenter += cells.LocalBlueprintPosition[creature.CellIndices[i]];
         }
-        blueprintCenter /= creature.Cells.Count;
+        blueprintCenter /= creature.CellIndices.Count;
 
-        foreach (var cell in creature.Cells)
+        for (int i = 0; i < creature.CellIndices.Count; i++)
         {
-            cell.Position = cell.LocalBlueprintPosition - blueprintCenter;
-            cell.PreviousPosition = cell.Position;
+            int idx = creature.CellIndices[i];
+            cells.Position[idx] = cells.LocalBlueprintPosition[idx] - blueprintCenter;
+            cells.PreviousPosition[idx] = cells.Position[idx];
         }
 
-        // Calculate Head-to-Tail steering gradient weights
-        CalculateCellSteeringWeights(creature);
+        CalculateCellSteeringWeights(creature, cells);
 
         // --- Part 2: Build Primary 1st-Neighbor Springs ---
         var processedPairs = new HashSet<long>();
@@ -174,25 +171,25 @@ public static class CreatureBuilder
         foreach (CellData cellDataA in data.Values)
         {
             Vector2I posA = cellDataA.HexPosition;
-            PhysicsCell cellA = physicsCells[posA];
-            CellTypeProperties propsA = CellProperties.Properties[cellA.Type];
+            int cellA = cellIndicesMap[posA];
+            CellTypeProperties propsA = CellProperties.Properties[cells.Type[cellA]];
 
             foreach (Vector2I dir in hexNeighborDirections)
             {
                 Vector2I posB = posA + dir;
-                if (physicsCells.TryGetValue(posB, out PhysicsCell cellB))
+                if (cellIndicesMap.TryGetValue(posB, out int cellB))
                 {
-                    long pairKey = GetPairKey(cellA.ID, cellB.ID);
+                    long pairKey = GetPairKey(cellA, cellB);
                     if (processedPairs.Contains(pairKey)) continue;
 
-                    CellTypeProperties propsB = CellProperties.Properties[cellB.Type];
+                    CellTypeProperties propsB = CellProperties.Properties[cells.Type[cellB]];
 
-                    if (connectionCounts[cellA.ID] < propsA.Max_connections &&
-                        connectionCounts[cellB.ID] < propsB.Max_connections)
+                    if (connectionCounts[cellA] < propsA.Max_connections &&
+                        connectionCounts[cellB] < propsB.Max_connections)
                     {
-                        creature.AddSpring(cellA, cellB, creature);
-                        connectionCounts[cellA.ID]++;
-                        connectionCounts[cellB.ID]++;
+                        creature.AddSpring(cellA, cellB, cells, springs);
+                        connectionCounts[cellA]++;
+                        connectionCounts[cellB]++;
                         processedPairs.Add(pairKey);
                     }
                 }
@@ -202,12 +199,12 @@ public static class CreatureBuilder
         // --- Part 3: Build 2nd-Neighbor Cross-Bracing Springs ---
         foreach (var cellB_Data in data.Values)
         {
-            PhysicsCell cellB = physicsCells[cellB_Data.HexPosition];
-            
-            List<PhysicsCell> validNeighbors = new List<PhysicsCell>();
+            int cellB = cellIndicesMap[cellB_Data.HexPosition];
+
+            List<int> validNeighbors = new List<int>();
             foreach (var dir in hexNeighborDirections)
             {
-                if (physicsCells.TryGetValue(cellB_Data.HexPosition + dir, out var nCell))
+                if (cellIndicesMap.TryGetValue(cellB_Data.HexPosition + dir, out int nCell))
                 {
                     validNeighbors.Add(nCell);
                 }
@@ -217,51 +214,52 @@ public static class CreatureBuilder
             {
                 for (int j = i + 1; j < validNeighbors.Count; j++)
                 {
-                    PhysicsCell cellA = validNeighbors[i];
-                    PhysicsCell cellC = validNeighbors[j];
+                    int cellA = validNeighbors[i];
+                    int cellC = validNeighbors[j];
 
-                    if (creature.AreCellsConnected(cellA.ID, cellC.ID)) continue;
+                    if (creature.AreCellsConnected(cellA, cellC)) continue;
 
-                    long pairKey = GetPairKey(cellA.ID, cellC.ID);
+                    long pairKey = GetPairKey(cellA, cellC);
                     if (processedPairs.Contains(pairKey)) continue;
 
-                    float unbendA = cellA.Properties.Unbend;
-                    float unbendC = cellC.Properties.Unbend;
+                    float unbendA = CellProperties.Properties[cells.Type[cellA]].Unbend;
+                    float unbendC = CellProperties.Properties[cells.Type[cellC]].Unbend;
                     float averageUnbend = (unbendA + unbendC) / 2.0f;
                     float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * 1f;
 
-                    float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellC.LocalBlueprintPosition);
+                    float restingLength = cells.LocalBlueprintPosition[cellA].DistanceTo(cells.LocalBlueprintPosition[cellC]);
 
-                    creature.AddSpring(cellA, cellC, restingLength, effectiveStiffness);
+                    creature.AddSpring(cellA, cellC, restingLength, effectiveStiffness, springs);
                     processedPairs.Add(pairKey);
                 }
             }
         }
 
         // --- Part 4: Build 3rd-Neighbor Vertebral Spine Springs ---
-        foreach (var cellA in creature.Cells)
+        for (int i = 0; i < creature.CellIndices.Count; i++)
         {
-            Vector2I posA = cellA.HexPosition;
+            int cellA = creature.CellIndices[i];
+            Vector2I posA = cells.HexPosition[cellA];
 
             foreach (Vector2I dir in hexNeighborDirections)
             {
                 Vector2I posD = posA + (dir * 3);
 
-                if (physicsCells.TryGetValue(posD, out PhysicsCell cellD))
+                if (cellIndicesMap.TryGetValue(posD, out int cellD))
                 {
-                    if (creature.AreCellsConnected(cellA.ID, cellD.ID)) continue;
+                    if (creature.AreCellsConnected(cellA, cellD)) continue;
 
-                    long pairKey = GetPairKey(cellA.ID, cellD.ID);
+                    long pairKey = GetPairKey(cellA, cellD);
                     if (processedPairs.Contains(pairKey)) continue;
 
-                    float unbendA = cellA.Properties.Unbend;
-                    float unbendD = cellD.Properties.Unbend;
+                    float unbendA = CellProperties.Properties[cells.Type[cellA]].Unbend;
+                    float unbendD = CellProperties.Properties[cells.Type[cellD]].Unbend;
                     float averageUnbend = (unbendA + unbendD) / 2.0f;
-                    
-                    float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * 0.70f;
-                    float restingLength = cellA.LocalBlueprintPosition.DistanceTo(cellD.LocalBlueprintPosition);
 
-                    creature.AddSpring(cellA, cellD, restingLength, effectiveStiffness);
+                    float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * 0.70f;
+                    float restingLength = cells.LocalBlueprintPosition[cellA].DistanceTo(cells.LocalBlueprintPosition[cellD]);
+
+                    creature.AddSpring(cellA, cellD, restingLength, effectiveStiffness, springs);
                     processedPairs.Add(pairKey);
                 }
             }

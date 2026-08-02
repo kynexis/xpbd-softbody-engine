@@ -22,8 +22,10 @@
     <Content Include="src\Creatures\CreatureTuningData.cs.uid" />
     <Content Include="src\Creatures\EffectResolver.cs.uid" />
     <Content Include="src\Creatures\Physics\CreatureForceManager.cs.uid" />
-    <Content Include="src\Creatures\Physics\PhysicsCell.cs.uid" />
-    <Content Include="src\Creatures\Physics\PhysicsSpring.cs.uid" />
     <Content Include="src\UI\MainMenu.tscn" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="src\Creatures\Physics\PhysicsCell.cs" />
+    <Compile Remove="src\Creatures\Physics\PhysicsSpring.cs" />
   </ItemGroup>
 </Project>
