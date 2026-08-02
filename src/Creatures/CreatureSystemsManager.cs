@@ -8,15 +8,12 @@ public class CreatureSystemsManager
 {
     public (Vector2, Vector2)? LastLightningBolt { get; private set; }
 
-    /// <summary>
-    /// Global system simulation pass operating directly on contiguous SoA buffers.
-    /// </summary>
     public void UpdateFrameSystems(CellDataStore cells, SpringDataStore springs, float ambientTemperature, float delta)
     {
         int cellCount = cells.Count;
         int springCount = springs.Count;
 
-        // Step 1: Spring Maturity Ramp-Up & Delta Reset
+        // Step 1: Spring Maturity Ramp-Up
         for (int i = 0; i < springCount; i++)
         {
             if (springs.Maturity[i] < 1.0f)
@@ -36,58 +33,63 @@ public class CreatureSystemsManager
 
         LastLightningBolt = null;
 
-        // Step 2: Spring-Based Transfers (Biomass, Heat, Voltage)
+        // Step 2: Spring-Based Transfers (Biomass, Heat, Voltage) - WITH EARLY OUTS
         for (int i = 0; i < springCount; i++)
         {
             int a = springs.CellAIndex[i];
             int b = springs.CellBIndex[i];
 
-            CellTypeProperties propsA = CellProperties.Properties[cells.Type[a]];
-            CellTypeProperties propsB = CellProperties.Properties[cells.Type[b]];
-
-            // Biomass Transfer
+            // Biomass Transfer (Only execute if health difference exists!)
             float hDiff = cells.Health[a] - cells.Health[b];
-            float bResA = 1f / propsA.BiomassConductivity;
-            float bResB = 1f / propsB.BiomassConductivity;
-            if (bResA + bResB > 0)
+            if (Mathf.Abs(hDiff) > 0.001f)
             {
-                float bCurrent = hDiff / (bResA + bResB);
-                cells.HealthDelta[a] -= (bCurrent / propsA.MaxBiomassStorage) * delta;
-                cells.HealthDelta[b] += (bCurrent / propsB.MaxBiomassStorage) * delta;
+                float bResA = 1f / cells.BiomassConductivity[a];
+                float bResB = 1f / cells.BiomassConductivity[b];
+                if (bResA + bResB > 0)
+                {
+                    float bCurrent = hDiff / (bResA + bResB);
+                    cells.HealthDelta[a] -= (bCurrent / cells.MaxBiomassStorage[a]) * delta;
+                    cells.HealthDelta[b] += (bCurrent / cells.MaxBiomassStorage[b]) * delta;
+                }
             }
 
-            // Heat Transfer
+            // Heat Transfer (Only execute if temperature difference exists!)
             float tDiff = cells.Temperature[a] - cells.Temperature[b];
-            float hResA = 1f / propsA.HeatConductivity;
-            float hResB = 1f / propsB.HeatConductivity;
-            if (hResA + hResB > 0)
+            if (Mathf.Abs(tDiff) > 0.001f)
             {
-                float hCurrent = tDiff / (hResA + hResB);
-                cells.TemperatureDelta[a] -= (hCurrent / propsA.HeatCapacity) * delta;
-                cells.TemperatureDelta[b] += (hCurrent / propsB.HeatCapacity) * delta;
+                float hResA = 1f / cells.HeatConductivity[a];
+                float hResB = 1f / cells.HeatConductivity[b];
+                if (hResA + hResB > 0)
+                {
+                    float hCurrent = tDiff / (hResA + hResB);
+                    cells.TemperatureDelta[a] -= (hCurrent / cells.HeatCapacity[a]) * delta;
+                    cells.TemperatureDelta[b] += (hCurrent / cells.HeatCapacity[b]) * delta;
+                }
             }
 
-            // Voltage Transfer
+            // Voltage Transfer (Only execute if voltage difference exists!)
             float vDiff = cells.Voltage[a] - cells.Voltage[b];
-            float eResA = propsA.InternalResistance;
-            float eResB = propsB.InternalResistance;
-            if (eResA + eResB > 0)
+            if (Mathf.Abs(vDiff) > 0.001f)
             {
-                float eCurrent = vDiff / (eResA + eResB);
-                cells.VoltageDelta[a] -= (eCurrent / propsA.ElectricalCapacitance) * delta;
-                cells.VoltageDelta[b] += (eCurrent / propsB.ElectricalCapacitance) * delta;
+                CellTypeProperties propsA = CellProperties.Properties[cells.Type[a]];
+                CellTypeProperties propsB = CellProperties.Properties[cells.Type[b]];
+                float eResA = propsA.InternalResistance;
+                float eResB = propsB.InternalResistance;
+                if (eResA + eResB > 0)
+                {
+                    float eCurrent = vDiff / (eResA + eResB);
+                    cells.VoltageDelta[a] -= (eCurrent / propsA.ElectricalCapacitance) * delta;
+                    cells.VoltageDelta[b] += (eCurrent / propsB.ElectricalCapacitance) * delta;
+                }
             }
         }
 
-        // Step 3: Local Ticks, Thermal Overheat & Environmental Cooling
+        // Step 3: Local Ticks
         for (int i = 0; i < cellCount; i++)
         {
-            CellTypeProperties props = CellProperties.Properties[cells.Type[i]];
-
-            // Severed cells wither and rapidly lose health
             if (cells.IsSevered[i])
             {
-                cells.HealthDelta[i] -= 0.35f * delta; // Withers in ~2.8s
+                cells.HealthDelta[i] -= 0.35f * delta;
             }
             else
             {
@@ -97,29 +99,36 @@ public class CreatureSystemsManager
                 }
                 else if (cells.Health[i] < 1.0f)
                 {
-                    cells.HealthDelta[i] += (props.BiomassRegenRate / props.MaxBiomassStorage) * delta;
+                    CellTypeProperties props = CellProperties.Properties[cells.Type[i]];
+                    cells.HealthDelta[i] += (props.BiomassRegenRate / cells.MaxBiomassStorage[i]) * delta;
                 }
 
-                // Thermal Overheat & Burn Damage
-                float burnThreshold = 100.0f;
-                if (cells.Temperature[i] > burnThreshold)
+                if (cells.Temperature[i] > 100.0f)
                 {
-                    float overHeat = cells.Temperature[i] - burnThreshold;
+                    float overHeat = cells.Temperature[i] - 100.0f;
                     float burnDamage = (overHeat * 0.8f) * delta;
-                    cells.HealthDelta[i] -= burnDamage / props.MaxBiomassStorage;
+                    cells.HealthDelta[i] -= burnDamage / cells.MaxBiomassStorage[i];
                     cells.DamageCooldownTimer[i] = 2.0f;
                 }
             }
 
-            // Environmental Heat Exchange
+            // Environmental Heat Exchange (Only if cell temp differs from ambient!)
             float tempDifference = ambientTemperature - cells.Temperature[i];
-            float heatTransfer = tempDifference * props.EnvironmentalCooling * delta;
-            cells.TemperatureDelta[i] += heatTransfer / props.HeatCapacity;
+            if (Mathf.Abs(tempDifference) > 0.001f)
+            {
+                CellTypeProperties props = CellProperties.Properties[cells.Type[i]];
+                float heatTransfer = tempDifference * props.EnvironmentalCooling * delta;
+                cells.TemperatureDelta[i] += heatTransfer / cells.HeatCapacity[i];
+            }
 
             // Bleeder Resistance
-            if (cells.Voltage[i] != 0f && props.BleederResistance > 0f)
+            if (cells.Voltage[i] != 0f)
             {
-                cells.VoltageDelta[i] -= (cells.Voltage[i] / (props.BleederResistance * props.ElectricalCapacitance)) * delta;
+                CellTypeProperties props = CellProperties.Properties[cells.Type[i]];
+                if (props.BleederResistance > 0f)
+                {
+                    cells.VoltageDelta[i] -= (cells.Voltage[i] / (props.BleederResistance * props.ElectricalCapacitance)) * delta;
+                }
             }
 
             // Commit Final Values

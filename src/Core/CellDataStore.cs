@@ -30,6 +30,10 @@ public class CellDataStore
     public float[] HealthDelta;
     public float[] TemperatureDelta;
     public float[] VoltageDelta;
+    public float[] BiomassConductivity;
+    public float[] HeatConductivity;
+    public float[] MaxBiomassStorage;
+    public float[] HeatCapacity;
 
     // --- COLD METADATA & BLUEPRINT ---
     public int[] ParentCreatureId;
@@ -64,6 +68,10 @@ public class CellDataStore
         HealthDelta = new float[capacity];
         TemperatureDelta = new float[capacity];
         VoltageDelta = new float[capacity];
+        BiomassConductivity = new float[capacity];
+        HeatConductivity = new float[capacity];
+        MaxBiomassStorage = new float[capacity];
+        HeatCapacity = new float[capacity];
 
         ParentCreatureId = new int[capacity];
         HexPosition = new Vector2I[capacity];
@@ -96,6 +104,10 @@ public class CellDataStore
         Array.Resize(ref HealthDelta, newCapacity);
         Array.Resize(ref TemperatureDelta, newCapacity);
         Array.Resize(ref VoltageDelta, newCapacity);
+        Array.Resize(ref BiomassConductivity, newCapacity);
+        Array.Resize(ref HeatConductivity, newCapacity);
+        Array.Resize(ref MaxBiomassStorage, newCapacity);
+        Array.Resize(ref HeatCapacity, newCapacity);
 
         Array.Resize(ref ParentCreatureId, newCapacity);
         Array.Resize(ref HexPosition, newCapacity);
@@ -130,6 +142,10 @@ public class CellDataStore
         HealthDelta[idx] = 0.0f;
         TemperatureDelta[idx] = 0.0f;
         VoltageDelta[idx] = 0.0f;
+        BiomassConductivity[idx] = props.BiomassConductivity;
+        HeatConductivity[idx] = props.HeatConductivity;
+        MaxBiomassStorage[idx] = props.MaxBiomassStorage;
+        HeatCapacity[idx] = props.HeatCapacity;
 
         ParentCreatureId[idx] = creatureId;
         HexPosition[idx] = hexPos;
@@ -140,10 +156,6 @@ public class CellDataStore
         return idx;
     }
 
-    /// <summary>
-    /// O(1) Swap-and-Pop deletion to keep hot arrays contiguous.
-    /// Returns the original index of the cell that was moved into slot indexToRemove.
-    /// </summary>
     public int RemoveAtSwapPop(int indexToRemove)
     {
         int lastIndex = Count - 1;
@@ -165,6 +177,10 @@ public class CellDataStore
             Temperature[indexToRemove] = Temperature[lastIndex];
             Voltage[indexToRemove] = Voltage[lastIndex];
             DamageCooldownTimer[indexToRemove] = DamageCooldownTimer[lastIndex];
+            BiomassConductivity[indexToRemove] = BiomassConductivity[lastIndex];
+            HeatConductivity[indexToRemove] = HeatConductivity[lastIndex];
+            MaxBiomassStorage[indexToRemove] = MaxBiomassStorage[lastIndex];
+            HeatCapacity[indexToRemove] = HeatCapacity[lastIndex];
 
             ParentCreatureId[indexToRemove] = ParentCreatureId[lastIndex];
             HexPosition[indexToRemove] = HexPosition[lastIndex];
