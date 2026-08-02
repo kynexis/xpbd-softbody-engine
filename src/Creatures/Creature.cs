@@ -69,7 +69,7 @@ public partial class Creature : Node2D
     public float CurrentTurnInput { get; private set; }
 
     private float unifiedAngle = 0f;
-
+    
     private MultiMeshInstance2D multiMeshInstance;
     private static Shader cellCircleShader;
 

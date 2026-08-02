@@ -33,7 +33,8 @@ public partial class CreaturePhysicsManager : Node
     private double _timeCollisions = 0;
     private double _timeSDF = 0;
     private double _timePhysicsIntegration = 0;
-    private double _timeOrientations = 0;
+    private double _timeSystems = 0;
+    private double _timeRenderDraw = 0;
 
     private readonly CreatureForceManager _forceManager = new CreatureForceManager();
     private readonly CreatureSystemsManager _systemsManager = new CreatureSystemsManager();
@@ -93,9 +94,13 @@ public partial class CreaturePhysicsManager : Node
 
     public override void _PhysicsProcess(double delta)
     {
+        // Clamp delta to a maximum of 1/60th of a second (0.0166ms)
+        // Prevents Godot physics spiral catch-up loops!
+        float clampedDelta = Mathf.Min((float)delta, 0.01666f);
+        
         if (_creatures.Count == 0 || Grid == null || SDF == null) return;
 
-        _profTimer += (float)delta;
+        _profTimer += clampedDelta;
         bool shouldReport = _profTimer >= 1.0f;
 
         // --- STEP 1: Spatial Grid & Surface Cell Setup ---
@@ -122,7 +127,7 @@ public partial class CreaturePhysicsManager : Node
 
         // --- STEP 2: Pure Substep Physical Simulation Loop ---
         int substeps = 4;
-        float subDelta = (float)delta / substeps;
+        float subDelta = clampedDelta / substeps;
 
         _timeSprings = 0;
         _timeCollisions = 0;
@@ -228,7 +233,7 @@ public partial class CreaturePhysicsManager : Node
 
         // --- STEP 3: System Updates & Segmentation ---
         _profStopwatch.Restart();
-        _systemsManager.UpdateFrameSystems(Cells, Springs, ambientTemperature: 20.0f, (float)delta);
+        _systemsManager.UpdateFrameSystems(Cells, Springs, ambientTemperature: 20.0f, clampedDelta);
 
         for (int c = _creatures.Count - 1; c >= 0; c--)
         {
@@ -250,7 +255,7 @@ public partial class CreaturePhysicsManager : Node
                 creature.CheckAndHandleSegmentation(Cells, Springs);
             }
 
-            creature.RegrowBlueprintCells(Cells, Springs, (float)delta);
+            creature.RegrowBlueprintCells(Cells, Springs, clampedDelta);
 
             if (creature.CellIndices.Count == 0)
             {
@@ -258,11 +263,16 @@ public partial class CreaturePhysicsManager : Node
                 _creatures.RemoveAt(c);
                 continue;
             }
-
-            creature.UpdateRenderInstances(Cells);
         }
+        _timeSystems = _profStopwatch.Elapsed.TotalMilliseconds;
 
-        _timeOrientations = _profStopwatch.Elapsed.TotalMilliseconds;
+        // --- STEP 4: Render Instance Transfers ---
+        _profStopwatch.Restart();
+        for (int c = 0; c < _creatures.Count; c++)
+        {
+            _creatures[c].UpdateRenderInstances(Cells);
+        }
+        _timeRenderDraw = _profStopwatch.Elapsed.TotalMilliseconds;
 
         if (shouldReport)
         {
@@ -273,7 +283,8 @@ public partial class CreaturePhysicsManager : Node
             GD.Print($"3. Inter-Collisions    : {_timeCollisions:F2} ms");
             GD.Print($"4. SDF Wall Forces     : {_timeSDF:F2} ms");
             GD.Print($"5. Velocity Prediction : {_timePhysicsIntegration:F2} ms");
-            GD.Print($"6. Frame Systems/Draw  : {_timeOrientations:F2} ms");
+            GD.Print($"6a. C# Frame Systems   : {_timeSystems:F2} ms");
+            GD.Print($"6b. MultiMesh Render   : {_timeRenderDraw:F2} ms");
             GD.Print($"TOTAL SUBSTEP SIM TIME : {(_timeSprings + _timeCollisions + _timeSDF + _timePhysicsIntegration):F2} ms");
             GD.Print("=================================================");
         }
