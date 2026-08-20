@@ -13,6 +13,24 @@ public enum Team
     Bacteria
 }
 
+public struct AngularConstraint
+{
+    public int CellA;
+    public int CellB;
+    public int CellC;
+    public float RestAngle;
+    public float Stiffness;
+
+    public AngularConstraint(int cellA, int cellB, int cellC, float restAngle, float stiffness)
+    {
+        CellA = cellA;
+        CellB = cellB;
+        CellC = cellC;
+        RestAngle = restAngle;
+        Stiffness = stiffness;
+    }
+}
+
 public partial class Creature : Node2D
 {
     #region Physics & Tuning Properties
@@ -56,6 +74,7 @@ public partial class Creature : Node2D
     public HashSet<int> CellIndexSet { get; } = new();
     private readonly HashSet<long> connectedCellPairs = new();
     public List<int> SpringIndices { get; } = new();
+    public List<AngularConstraint> AngularConstraints { get; } = new();
 
     private Camera2D _playerCamera;
     private bool _isPlayerControlled = false;
@@ -560,6 +579,16 @@ public partial class Creature : Node2D
             }
         }
 
+        // Sever angular constraints passing through severed cells
+        for (int i = AngularConstraints.Count - 1; i >= 0; i--)
+        {
+            var constraint = AngularConstraints[i];
+            if (!mainSet.Contains(constraint.CellA) || !mainSet.Contains(constraint.CellB) || !mainSet.Contains(constraint.CellC))
+            {
+                AngularConstraints.RemoveAt(i);
+            }
+        }
+
         RecalculateSurfaceFlags(cells);
         CreatureBuilder.CalculateCellSteeringWeights(this, cells);
     }
@@ -615,11 +644,12 @@ public partial class Creature : Node2D
         }
     }
 
-    public void RemoveCell(int cellIndex, CellDataStore cells, SpringDataStore springs)
+    public void RemoveCell(int cellIndex, CellDataStore cells, SpringDataStore springs, IReadOnlyList<Creature> allCreatures = null)
     {
         CellIndices.Remove(cellIndex);
         CellIndexSet.Remove(cellIndex);
 
+        // 1. Remove all radial springs attached to this cell
         for (int i = springs.Count - 1; i >= 0; i--)
         {
             if (springs.CellAIndex[i] == cellIndex || springs.CellBIndex[i] == cellIndex)
@@ -628,11 +658,43 @@ public partial class Creature : Node2D
             }
         }
 
+        // 2. Remove all angular hinge constraints attached to this cell
+        for (int i = AngularConstraints.Count - 1; i >= 0; i--)
+        {
+            var constraint = AngularConstraints[i];
+            if (constraint.CellA == cellIndex || constraint.CellB == cellIndex || constraint.CellC == cellIndex)
+            {
+                AngularConstraints.RemoveAt(i);
+            }
+        }
+
+        // 3. Swap-pop the cell in the global CellDataStore
         int lastMovedIndex = cells.RemoveAtSwapPop(cellIndex);
+
+        // 4. Remap indices if a cell was moved from the end of the global store
         if (cellIndex != lastMovedIndex && lastMovedIndex > 0)
         {
+            // Remap global spring references
             springs.RemapCellIndex(lastMovedIndex, cellIndex);
-            RemapCellIndex(lastMovedIndex, cellIndex);
+
+            // Find the creature that owns the moved cell via ParentCreatureId
+            int movedCellOwnerId = cells.ParentCreatureId[cellIndex]; // The moved cell now lives at cellIndex
+            Creature owner = this;
+
+            if (movedCellOwnerId != CreatureId && allCreatures != null)
+            {
+                for (int c = 0; c < allCreatures.Count; c++)
+                {
+                    if (allCreatures[c].CreatureId == movedCellOwnerId)
+                    {
+                        owner = allCreatures[c];
+                        break;
+                    }
+                }
+            }
+
+            // Remap cell & angular constraint indices on the owner creature
+            owner.RemapCellIndex(lastMovedIndex, cellIndex);
         }
 
         if (multiMeshInstance != null && multiMeshInstance.Multimesh != null)
@@ -649,6 +711,21 @@ public partial class Creature : Node2D
         {
             CellIndexSet.Remove(oldIndex);
             CellIndexSet.Add(newIndex);
+        }
+
+        for (int i = 0; i < AngularConstraints.Count; i++)
+        {
+            var constraint = AngularConstraints[i];
+            bool modified = false;
+
+            if (constraint.CellA == oldIndex) { constraint.CellA = newIndex; modified = true; }
+            if (constraint.CellB == oldIndex) { constraint.CellB = newIndex; modified = true; }
+            if (constraint.CellC == oldIndex) { constraint.CellC = newIndex; modified = true; }
+
+            if (modified)
+            {
+                AngularConstraints[i] = constraint;
+            }
         }
     }
 

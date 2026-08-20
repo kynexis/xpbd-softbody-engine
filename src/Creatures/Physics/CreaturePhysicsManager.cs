@@ -162,12 +162,13 @@ public partial class CreaturePhysicsManager : Node
             });
             _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2b. XPBD Internal Springs (PARALLELIZED PER CREATURE ACROSS CPU THREADS)
+            // 2b. XPBD Internal Springs & Angular Constraints
             _profStopwatch.Restart();
             Parallel.For(0, _creatures.Count, c =>
             {
                 var creature = _creatures[c];
                 _forceManager.ApplyRadialSpringForces(creature.SpringIndices, Springs, Cells, creature.GlobalStiffnessMultiplier, subDelta);
+                _forceManager.SolveAngularConstraints(creature.AngularConstraints, Cells, creature.GlobalUnbendMultiplier, subDelta);
             });
             _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
 
@@ -221,7 +222,7 @@ public partial class CreaturePhysicsManager : Node
             _forceManager.ApplyEnvironmentalForces(Cells, totalCellCount, SDF, Grid, TileSize, 1.0f);
             _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2e. Velocity Derivation (Parallel)
+            // 2e. Velocity Derivation
             Parallel.For(0, totalCellCount, i =>
             {
                 if (subDelta > 0.00001f)
@@ -245,7 +246,7 @@ public partial class CreaturePhysicsManager : Node
                 int cellIdx = creature.CellIndices[i];
                 if (Cells.Health[cellIdx] <= 0f)
                 {
-                    creature.RemoveCell(cellIdx, Cells, Springs);
+                    creature.RemoveCell(cellIdx, Cells, Springs, Creatures);
                     cellDestroyed = true;
                 }
             }

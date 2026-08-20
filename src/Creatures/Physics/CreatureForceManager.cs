@@ -43,15 +43,15 @@ public class CreatureForceManager
 
             if (wSum <= 0f) continue;
 
-            // Progressive Non-Linear Compression Hardening
+            // Progressive Non-Linear Compression Hardening (Anti-Buckling)
             float compressionMult = 1.0f;
             if (constraintC < 0f && restingLength > 0.0001f)
             {
-                float compressionRatio = currentLength / restingLength;
-                float invRatio = 1.0f / Mathf.Max(compressionRatio, 0.15f);
-                float invRatioSq = invRatio * invRatio; // x^2
-                compressionMult =
-                    Mathf.Clamp(invRatioSq * (0.8f + 0.2f * invRatio), 1.0f, 20.0f); // ~x^2.2 approximation
+                float compressionRatio = currentLength / restingLength; // Goes from 1.0 down to 0.0
+    
+                // As compression ratio drops below 0.60 (bending sharply), stiffness ramps up aggressively!
+                float invRatio = 1.0f / MathF.Max(compressionRatio, 0.10f);
+                compressionMult = MathF.Min(invRatio * invRatio * invRatio, 25.0f);
             }
 
             float effectiveStiffness = springs.BaseStiffness[springIdx] * globalStiffMult * compressionMult *
@@ -69,6 +69,90 @@ public class CreatureForceManager
     }
 
     /// <summary>
+    /// Solves all angular hinge constraints for a specific creature.
+    /// Multi-thread safe when run per-creature.
+    /// </summary>
+    public void SolveAngularConstraints(List<AngularConstraint> constraints, CellDataStore cells, float globalUnbendMult, float subDelta)
+    {
+        int count = constraints.Count;
+        if (count == 0) return;
+
+        float globalUnbend = MathF.Max(globalUnbendMult, 0.0001f);
+
+        for (int i = 0; i < count; i++)
+        {
+            var c = constraints[i];
+            SolveAngularConstraint(c.CellA, c.CellB, c.CellC, c.RestAngle, c.Stiffness * globalUnbend, cells, subDelta);
+        }
+    }
+
+    /// <summary>
+    /// XPBD Positional Angular Hinge Constraint for 3 consecutive cells (A - B - C).
+    /// Prevents plastic folding on thin cell chains while maintaining XPBD performance.
+    /// </summary>
+    public void SolveAngularConstraint(
+        int a, int b, int c, 
+        float restAngle, 
+        float stiffness, 
+        CellDataStore cells, 
+        float subDelta)
+    {
+        Vector2 posA = cells.Position[a];
+        Vector2 posB = cells.Position[b];
+        Vector2 posC = cells.Position[c];
+
+        Vector2 u = posA - posB;
+        Vector2 v = posC - posB;
+
+        float lenU = u.Length();
+        float lenV = v.Length();
+
+        if (lenU < 0.0001f || lenV < 0.0001f) return;
+
+        // Current angle between segments
+        float currentAngle = u.AngleTo(v);
+        
+        // Angle error relative to rest blueprint angle
+        float angleError = WrapAngle(currentAngle - restAngle);
+
+        if (Mathf.Abs(angleError) < 0.001f) return;
+
+        // Corrected Perpendicular Gradients (True Angle Derivatives)
+        Vector2 gradA = new Vector2(u.Y, -u.X) / (lenU * lenU);
+        Vector2 gradC = new Vector2(-v.Y, v.X) / (lenV * lenV);
+        Vector2 gradB = -gradA - gradC;
+
+        float wA = cells.InvMass[a];
+        float wB = cells.InvMass[b];
+        float wC = cells.InvMass[c];
+
+        float sumGradients = wA * gradA.LengthSquared() + 
+                             wB * gradB.LengthSquared() + 
+                             wC * gradC.LengthSquared();
+
+        if (sumGradients <= 0f) return;
+
+        float dt2 = subDelta * subDelta;
+        float compliance = 1.0f / MathF.Max(stiffness, 0.0001f);
+        float alphaTilde = compliance / dt2;
+
+        float deltaLambda = -angleError / (sumGradients + alphaTilde);
+
+        // Apply direct positional corrections
+        cells.Position[a] += gradA * (wA * deltaLambda);
+        cells.Position[b] += gradB * (wB * deltaLambda);
+        cells.Position[c] += gradC * (wC * deltaLambda);
+    }
+
+    private static float WrapAngle(float angle)
+    {
+        float tau = Mathf.Pi * 2.0f;
+        angle = (angle + Mathf.Pi) % tau;
+        if (angle < 0f) angle += tau;
+        return angle - Mathf.Pi;
+    }
+
+    /// <summary>
     /// Force-Based Elastic SDF Wall Solver with Elastic Restitution (Bounce) and Deep Cushioning (SoA).
     /// </summary>
     public void ApplyEnvironmentalForces(CellDataStore cells, int cellCount, WorldSDFData sdf, WorldGridData grid,
@@ -76,9 +160,9 @@ public class CreatureForceManager
     {
         if (cellCount == 0) return;
 
-        float wallStiffness = 3200.0f;
-        float wallQuadratic = 6400.0f;
-        float restitution = 0.40f;
+        float wallStiffness = 800.0f;
+        float wallQuadratic = 1600.0f;
+        float restitution = 0.45f;
 
         // Parallelize across ALL CPU cores!
         Parallel.For(0, cellCount, i =>
