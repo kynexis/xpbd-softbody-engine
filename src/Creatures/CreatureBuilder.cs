@@ -164,13 +164,14 @@ public static class CreatureBuilder
         for (int i = 0; i < creature.CellIndices.Count; i++)
         {
             int idx = creature.CellIndices[i];
-            cells.Position[idx] = cells.LocalBlueprintPosition[idx] - blueprintCenter;
+            cells.LocalBlueprintPosition[idx] -= blueprintCenter;
+            cells.Position[idx] = cells.LocalBlueprintPosition[idx];
             cells.PreviousPosition[idx] = cells.Position[idx];
         }
 
         CalculateCellSteeringWeights(creature, cells);
 
-        // --- Part 2: Build Primary 1st-Neighbor Springs (Axial Rigidity on Thin Chains) ---
+        // --- Part 2: Build Primary 1st-Neighbor Distance Springs ONLY ---
         var processedPairs = new HashSet<long>();
 
         foreach (CellData cellDataA in data.Values)
@@ -192,13 +193,8 @@ public static class CreatureBuilder
                     if (connectionCounts[cellA] < propsA.Max_connections &&
                         connectionCounts[cellB] < propsB.Max_connections)
                     {
-                        // Boost axial stiffness on thin chains so segment lengths A-B cannot compress under impact
-                        float chainBoost = 1.0f;
-                        int minConn = Mathf.Min(connectionCounts[cellA], connectionCounts[cellB]);
-                        if (minConn <= 2) chainBoost = 15.0f;
-
                         float baseStiffness = (propsA.Stiffness + propsB.Stiffness) / 2.0f;
-                        float effectiveStiffness = baseStiffness * creature.GlobalStiffnessMultiplier * chainBoost;
+                        float effectiveStiffness = baseStiffness * creature.GlobalStiffnessMultiplier;
 
                         float restingLength = cells.LocalBlueprintPosition[cellA]
                             .DistanceTo(cells.LocalBlueprintPosition[cellB]);
@@ -212,94 +208,7 @@ public static class CreatureBuilder
             }
         }
 
-        // --- Part 3: Build 2nd-Neighbor Cross-Bracing Springs ---
-        foreach (var cellB_Data in data.Values)
-        {
-            int cellB = cellIndicesMap[cellB_Data.HexPosition];
-
-            List<int> validNeighbors = new List<int>();
-            foreach (var dir in hexNeighborDirections)
-            {
-                if (cellIndicesMap.TryGetValue(cellB_Data.HexPosition + dir, out int nCell))
-                {
-                    validNeighbors.Add(nCell);
-                }
-            }
-
-            for (int i = 0; i < validNeighbors.Count; i++)
-            {
-                for (int j = i + 1; j < validNeighbors.Count; j++)
-                {
-                    int cellA = validNeighbors[i];
-                    int cellC = validNeighbors[j];
-
-                    if (creature.AreCellsConnected(cellA, cellC)) continue;
-
-                    long pairKey = GetPairKey(cellA, cellC);
-                    if (processedPairs.Contains(pairKey)) continue;
-
-                    float unbendA = CellProperties.Properties[cells.Type[cellA]].Unbend;
-                    float unbendC = CellProperties.Properties[cells.Type[cellC]].Unbend;
-                    float averageUnbend = (unbendA + unbendC) / 2.0f;
-
-                    // Boost 2nd-neighbor cross bracing on thin chains to form an internal triangular spine
-                    float chainBoost = 1.0f;
-                    int minConn = Mathf.Min(connectionCounts[cellA], connectionCounts[cellC]);
-                    if (minConn <= 3) chainBoost = 20.0f;
-
-                    float effectiveStiffness = averageUnbend * creature.GlobalUnbendMultiplier * chainBoost;
-                    float restingLength = cells.LocalBlueprintPosition[cellA]
-                        .DistanceTo(cells.LocalBlueprintPosition[cellC]);
-
-                    creature.AddSpring(cellA, cellC, restingLength, effectiveStiffness, springs);
-                    processedPairs.Add(pairKey);
-                }
-            }
-        }
-
-        // --- Part 4: Build 3rd & 4th-Neighbor Vertebral Spine Beam Springs ---
-        for (int i = 0; i < creature.CellIndices.Count; i++)
-        {
-            int cellA = creature.CellIndices[i];
-            Vector2I posA = cells.HexPosition[cellA];
-
-            foreach (Vector2I dir in hexNeighborDirections)
-            {
-                int[] hopDistances = { 3, 4 };
-
-                foreach (int hops in hopDistances)
-                {
-                    Vector2I posD = posA + (dir * hops);
-
-                    if (cellIndicesMap.TryGetValue(posD, out int cellD))
-                    {
-                        if (creature.AreCellsConnected(cellA, cellD)) continue;
-
-                        long pairKey = GetPairKey(cellA, cellD);
-                        if (processedPairs.Contains(pairKey)) continue;
-
-                        float unbendA = CellProperties.Properties[cells.Type[cellA]].Unbend;
-                        float unbendD = CellProperties.Properties[cells.Type[cellD]].Unbend;
-                        float averageUnbend = (unbendA + unbendD) / 2.0f;
-
-                        float chainBoost = 1.0f;
-                        int minConn = Mathf.Min(connectionCounts[cellA], connectionCounts[cellD]);
-                        if (minConn <= 2) chainBoost = 10.0f;
-
-                        float hopMultiplier = (hops == 3) ? 0.70f : 0.40f;
-                        float effectiveStiffness =
-                            averageUnbend * creature.GlobalUnbendMultiplier * hopMultiplier * chainBoost;
-                        float restingLength = cells.LocalBlueprintPosition[cellA]
-                            .DistanceTo(cells.LocalBlueprintPosition[cellD]);
-
-                        creature.AddSpring(cellA, cellD, restingLength, effectiveStiffness, springs);
-                        processedPairs.Add(pairKey);
-                    }
-                }
-            }
-        }
-
-        // --- Part 5: Build Angular Hinge Constraints for Thin Chains (<= 2 neighbors) ---
+        // --- Part 3: Build Angular Hinge Constraints for Thin Chains (<= 2 neighbors) ---
         creature.AngularConstraints.Clear();
         var createdAngularTriples = new HashSet<long>();
 
@@ -343,20 +252,35 @@ public static class CreatureBuilder
                         float unbendB = CellProperties.Properties[cells.Type[cellB]].Unbend;
                         float unbendC = CellProperties.Properties[cells.Type[cellC]].Unbend;
                         float avgUnbend = (unbendA + unbendB + unbendC) / 3.0f;
-                        
-                        float rootAnchorBoost = 1.0f;
-                        
-                        if ((connectionCounts[cellB] >= 3 && (connectionCounts[cellA] <= 2 || connectionCounts[cellC] <= 2)))
-                        {
-                            rootAnchorBoost = 25.0f;
-                        }
-                        
-                        float stiffness = avgUnbend * creature.GlobalUnbendMultiplier * rootAnchorBoost;
+                        float stiffness = avgUnbend * creature.GlobalUnbendMultiplier;
 
                         creature.AngularConstraints.Add(new AngularConstraint(cellA, cellB, cellC, restAngle, stiffness));
                         createdAngularTriples.Add(tripleKey);
                     }
                 }
+            }
+        }
+
+        // --- Part 4: Build 1-Ring Hex Local Clusters for Segmented Shape Matching ---
+        creature.LocalClusters.Clear();
+
+        foreach (CellData centerCellData in data.Values)
+        {
+            int centerIdx = cellIndicesMap[centerCellData.HexPosition];
+            var cluster = new List<int> { centerIdx };
+
+            foreach (Vector2I dir in hexNeighborDirections)
+            {
+                Vector2I neighborHex = centerCellData.HexPosition + dir;
+                if (cellIndicesMap.TryGetValue(neighborHex, out int neighborIdx))
+                {
+                    cluster.Add(neighborIdx);
+                }
+            }
+
+            if (cluster.Count >= 3)
+            {
+                creature.LocalClusters.Add(cluster);
             }
         }
     }

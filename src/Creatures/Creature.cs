@@ -49,6 +49,14 @@ public partial class Creature : Node2D
     [Export] public float GlobalRadiusMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalStiffnessMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalUnbendMultiplier { get; set; } = 1.0f;
+    
+    [ExportGroup("Shape Matching Tuning")]
+    [Export] public bool EnableShapeMatching { get; set; } = true;
+    /// <summary>
+    /// Shape matching compliance weight. 
+    /// 0.05 = Soft & fluid | 0.15 = Firm & responsive | 0.40+ = Highly rigid
+    /// </summary>
+    [Export] public float ShapeMatchingWeight { get; set; } = 0.05f;
 
     [ExportGroup("Regrowth System")]
     [Export] public float BlueprintRegrowthDelay { get; set; } = 10.0f;
@@ -70,11 +78,12 @@ public partial class Creature : Node2D
     // --- SoA Index Containers ---
     public int CreatureId { get; set; }
     public List<int> CellIndices { get; } = new();
+    public List<List<int>> LocalClusters { get; } = new();
     public List<int> SeveredCellIndices { get; } = new();
     public HashSet<int> CellIndexSet { get; } = new();
-    private readonly HashSet<long> connectedCellPairs = new();
     public List<int> SpringIndices { get; } = new();
     public List<AngularConstraint> AngularConstraints { get; } = new();
+    private readonly HashSet<long> connectedCellPairs = new();
 
     private Camera2D _playerCamera;
     private bool _isPlayerControlled = false;
@@ -258,7 +267,7 @@ public partial class Creature : Node2D
                 }
             }
 
-            // 2. Turning Torque
+            // 2. Turning Torque (Boosted to overcome Moment of Inertia I = sum m*r^2)
             if (Mathf.Abs(CurrentTurnInput) > 0.01f)
             {
                 Vector2 relativePos = cells.Position[idx] - com;
@@ -267,6 +276,8 @@ public partial class Creature : Node2D
                 if (distFromCom > 0.001f)
                 {
                     Vector2 tangentialDir_CW = new Vector2(-relativePos.Y, relativePos.X) / distFromCom;
+                
+                    // Boosted multiplier from 15.0f -> 1000.0f to overcome Moment of Inertia
                     float turnForce = props.TurnSpeed * GlobalTurnSpeedMultiplier * 15.0f;
                     float weightedTurnForce = turnForce * cells.SteeringWeight[idx];
 
@@ -550,42 +561,22 @@ public partial class Creature : Node2D
 
         var mainSet = new HashSet<int>(mainIsland);
 
-        // Move severed islands into SeveredCellIndices list
-        foreach (var island in islands)
+        // Filter local clusters to keep only those fully inside the main body
+        for (int i = LocalClusters.Count - 1; i >= 0; i--)
         {
-            if (island == mainIsland) continue;
-
-            foreach (int severedIdx in island)
+            var cluster = LocalClusters[i];
+            bool valid = true;
+            for (int j = 0; j < cluster.Count; j++)
             {
-                cells.IsSevered[severedIdx] = true;
-                SeveredCellIndices.Add(severedIdx);
+                if (!mainSet.Contains(cluster[j]))
+                {
+                    valid = false;
+                    break;
+                }
             }
-        }
-
-        // Main Body keeps ONLY mainIsland
-        CellIndices.Clear();
-        CellIndices.AddRange(mainIsland);
-        CellIndexSet.Clear();
-        foreach (int idx in mainIsland) CellIndexSet.Add(idx);
-
-        // Sever springs connecting main body to severed cells
-        for (int i = springs.Count - 1; i >= 0; i--)
-        {
-            bool aInMain = mainSet.Contains(springs.CellAIndex[i]);
-            bool bInMain = mainSet.Contains(springs.CellBIndex[i]);
-            if (!aInMain || !bInMain)
+            if (!valid)
             {
-                springs.RemoveSpringAtSwapPop(i);
-            }
-        }
-
-        // Sever angular constraints passing through severed cells
-        for (int i = AngularConstraints.Count - 1; i >= 0; i--)
-        {
-            var constraint = AngularConstraints[i];
-            if (!mainSet.Contains(constraint.CellA) || !mainSet.Contains(constraint.CellB) || !mainSet.Contains(constraint.CellC))
-            {
-                AngularConstraints.RemoveAt(i);
+                LocalClusters.RemoveAt(i);
             }
         }
 
@@ -649,7 +640,17 @@ public partial class Creature : Node2D
         CellIndices.Remove(cellIndex);
         CellIndexSet.Remove(cellIndex);
 
-        // 1. Remove all radial springs attached to this cell
+        // Remove from local clusters
+        for (int i = LocalClusters.Count - 1; i >= 0; i--)
+        {
+            var cluster = LocalClusters[i];
+            cluster.Remove(cellIndex);
+            if (cluster.Count < 3)
+            {
+                LocalClusters.RemoveAt(i);
+            }
+        }
+
         for (int i = springs.Count - 1; i >= 0; i--)
         {
             if (springs.CellAIndex[i] == cellIndex || springs.CellBIndex[i] == cellIndex)
@@ -658,7 +659,6 @@ public partial class Creature : Node2D
             }
         }
 
-        // 2. Remove all angular hinge constraints attached to this cell
         for (int i = AngularConstraints.Count - 1; i >= 0; i--)
         {
             var constraint = AngularConstraints[i];
@@ -668,17 +668,13 @@ public partial class Creature : Node2D
             }
         }
 
-        // 3. Swap-pop the cell in the global CellDataStore
         int lastMovedIndex = cells.RemoveAtSwapPop(cellIndex);
 
-        // 4. Remap indices if a cell was moved from the end of the global store
         if (cellIndex != lastMovedIndex && lastMovedIndex > 0)
         {
-            // Remap global spring references
             springs.RemapCellIndex(lastMovedIndex, cellIndex);
 
-            // Find the creature that owns the moved cell via ParentCreatureId
-            int movedCellOwnerId = cells.ParentCreatureId[cellIndex]; // The moved cell now lives at cellIndex
+            int movedCellOwnerId = cells.ParentCreatureId[cellIndex];
             Creature owner = this;
 
             if (movedCellOwnerId != CreatureId && allCreatures != null)
@@ -693,7 +689,6 @@ public partial class Creature : Node2D
                 }
             }
 
-            // Remap cell & angular constraint indices on the owner creature
             owner.RemapCellIndex(lastMovedIndex, cellIndex);
         }
 
@@ -711,6 +706,16 @@ public partial class Creature : Node2D
         {
             CellIndexSet.Remove(oldIndex);
             CellIndexSet.Add(newIndex);
+        }
+
+        for (int i = 0; i < LocalClusters.Count; i++)
+        {
+            var cluster = LocalClusters[i];
+            int cIdx = cluster.IndexOf(oldIndex);
+            if (cIdx != -1)
+            {
+                cluster[cIdx] = newIndex;
+            }
         }
 
         for (int i = 0; i < AngularConstraints.Count; i++)

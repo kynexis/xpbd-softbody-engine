@@ -167,8 +167,21 @@ public partial class CreaturePhysicsManager : Node
             Parallel.For(0, _creatures.Count, c =>
             {
                 var creature = _creatures[c];
+
+                // 1. Radial Distance Springs
                 _forceManager.ApplyRadialSpringForces(creature.SpringIndices, Springs, Cells, creature.GlobalStiffnessMultiplier, subDelta);
+
+                // 2. Angular Hinge Constraints
                 _forceManager.SolveAngularConstraints(creature.AngularConstraints, Cells, creature.GlobalUnbendMultiplier, subDelta);
+
+                // 3. 2D PBD Shape Matching
+                if (creature.EnableShapeMatching)
+                {
+                    for (int cl = 0; cl < creature.LocalClusters.Count; cl++)
+                    {
+                        _forceManager.ApplyShapeMatching(creature.LocalClusters[cl], Cells, creature.ShapeMatchingWeight, subDelta);
+                    }
+                }
             });
             _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
 
