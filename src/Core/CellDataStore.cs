@@ -1,8 +1,7 @@
-using Godot;
 using System;
-using SpaceSurvival.Core;
+using Godot;
 
-namespace SpaceSurvival.Creatures.Physics;
+namespace SpaceSurvival.Core;
 
 public class CellDataStore
 {
@@ -40,6 +39,7 @@ public class CellDataStore
     public Vector2I[] HexPosition;
     public CellType[] Type;
     public Vector2[] LocalBlueprintPosition;
+    public Vector2[] LocalCurl;
 
     public CellDataStore(int initialCapacity = 8192)
     {
@@ -77,6 +77,7 @@ public class CellDataStore
         HexPosition = new Vector2I[capacity];
         Type = new CellType[capacity];
         LocalBlueprintPosition = new Vector2[capacity];
+        LocalCurl = new Vector2[capacity];
     }
 
     public void EnsureCapacity(int requiredCount)
@@ -113,6 +114,7 @@ public class CellDataStore
         Array.Resize(ref HexPosition, newCapacity);
         Array.Resize(ref Type, newCapacity);
         Array.Resize(ref LocalBlueprintPosition, newCapacity);
+        Array.Resize(ref LocalCurl, newCapacity);
 
         Capacity = newCapacity;
     }
@@ -151,6 +153,7 @@ public class CellDataStore
         HexPosition[idx] = hexPos;
         Type[idx] = type;
         LocalBlueprintPosition[idx] = localBpPos;
+        LocalCurl[idx] = Vector2.Zero;
 
         Count++;
         return idx;
@@ -186,6 +189,7 @@ public class CellDataStore
             HexPosition[indexToRemove] = HexPosition[lastIndex];
             Type[indexToRemove] = Type[lastIndex];
             LocalBlueprintPosition[indexToRemove] = LocalBlueprintPosition[lastIndex];
+            LocalCurl[indexToRemove] = LocalCurl[lastIndex];
         }
 
         Count--;

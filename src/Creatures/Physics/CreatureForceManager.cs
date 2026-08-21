@@ -230,7 +230,7 @@ public class CreatureForceManager
 
         float wallStiffness = 800.0f;
         float wallQuadratic = 1600.0f;
-        float restitution = 0.45f;
+        float restitution = 0.25f;
 
         // Parallelize across ALL CPU cores!
         Parallel.For(0, cellCount, i =>
@@ -287,22 +287,24 @@ public class CreatureForceManager
                 {
                     Vector2 vDir = vel / speed;
                     Vector2 facing = cells.Orientation[i];
+
+                    // Measure dot product (-1.0 to 1.0)
                     float dot = facing.Dot(vDir);
 
-                    if (dot > 0f)
+                    // Absolute parallel component (0.0 = pure sideways, 1.0 = pure forward/backward)
+                    float parallelness = Mathf.Abs(dot);
+                    float perpendicularness = Mathf.Sqrt(Mathf.Max(0f, 1.0f - dot * dot));
+
+                    CellTypeProperties props = CellProperties.Properties[cells.Type[i]];
+
+                    // Ensure DragPerpendicular is much higher than DragParallel in CellProperties (e.g. 8.0 vs 0.5)
+                    float totalDragCoeff = (props.DragPerpendicular * perpendicularness)
+                                           + (props.DragParallel * parallelness);
+
+                    Vector2 dragForce = -vDir * (totalDragCoeff * speed) * globalDragMultiplier;
+                    if (cells.Mass[i] > 0f)
                     {
-                        float parallelness = dot;
-                        float perpendicularness = Mathf.Sqrt(Mathf.Max(0f, 1.0f - dot * dot));
-
-                        CellTypeProperties props = CellProperties.Properties[cells.Type[i]];
-                        float totalDragCoeff = (props.DragPerpendicular * perpendicularness)
-                                               + (props.DragParallel * parallelness);
-
-                        Vector2 dragForce = -vDir * (totalDragCoeff * speed) * globalDragMultiplier;
-                        if (cells.Mass[i] > 0f)
-                        {
-                            cells.Acceleration[i] += dragForce * cells.InvMass[i];
-                        }
+                        cells.Acceleration[i] += dragForce * cells.InvMass[i];
                     }
                 }
             }

@@ -267,6 +267,8 @@ public partial class CreaturePhysicsManager : Node
             if (cellDestroyed)
             {
                 creature.CheckAndHandleSegmentation(Cells, Springs);
+                creature.RecalculateSurfaceFlags(Cells);
+                creature.RecalculateLocalCurls(Cells);
             }
 
             creature.RegrowBlueprintCells(Cells, Springs, clampedDelta);

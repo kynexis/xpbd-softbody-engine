@@ -1,3 +1,4 @@
+using System;
 using Godot;
 using System.Collections.Generic;
 using SpaceSurvival.Core;
@@ -36,50 +37,67 @@ public partial class Creature : Node2D
     #region Physics & Tuning Properties
 
     [ExportGroup("PBD Soft-Body Tuning")]
-    [Export] public float CellCollisionStiffness { get; set; } = 0.40f;
+    [Export]
+    public float CellCollisionStiffness { get; set; } = 0.40f;
+
     [Export] public float WallCollisionStiffness { get; set; } = 0.35f;
 
     [ExportGroup("Locomotion & Drag")]
-    [Export] public float GlobalSwimSpeedMultiplier { get; set; } = 1.0f;
+    [Export]
+    public float GlobalSwimSpeedMultiplier { get; set; } = 1.0f;
+
     [Export] public float GlobalTurnSpeedMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalDragMultiplier { get; set; } = 1.0f;
 
     [ExportGroup("Global Property Multipliers")]
-    [Export] public float GlobalMassMultiplier { get; set; } = 1.0f;
+    [Export]
+    public float GlobalMassMultiplier { get; set; } = 1.0f;
+
     [Export] public float GlobalRadiusMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalStiffnessMultiplier { get; set; } = 1.0f;
     [Export] public float GlobalUnbendMultiplier { get; set; } = 1.0f;
-    
+
     [ExportGroup("Shape Matching Tuning")]
-    [Export] public bool EnableShapeMatching { get; set; } = true;
+    [Export]
+    public bool EnableShapeMatching { get; set; } = true;
+
     /// <summary>
     /// Shape matching compliance weight. 
     /// 0.05 = Soft & fluid | 0.15 = Firm & responsive | 0.40+ = Highly rigid
     /// </summary>
-    [Export] public float ShapeMatchingWeight { get; set; } = 0.05f;
+    [Export]
+    public float ShapeMatchingWeight { get; set; } = 0.50f;
 
     [ExportGroup("Regrowth System")]
-    [Export] public float BlueprintRegrowthDelay { get; set; } = 10.0f;
+    [Export]
+    public float BlueprintRegrowthDelay { get; set; } = 10.0f;
+
     public float CombatRegrowthTimer { get; set; } = 0f;
-    
+
     [ExportGroup("Player")]
-    [Export] 
-    public bool IsPlayerControlled 
-    { 
+    [Export]
+    public bool IsPlayerControlled
+    {
         get => _isPlayerControlled;
         set => SetPlayerControlled(value);
     }
+
     [Export] public float TurnSensitivity { get; set; } = 1.0f;
-    
+
     [ExportGroup("Debug Toggles")]
-    [Export] public bool DebugDrawCellOrientations { get; set; }
+    [Export]
+    public bool DebugDrawCellOrientations { get; set; }
+
     [Export] public bool DebugDrawRadialSprings { get; set; }
-    
+
     // --- SoA Index Containers ---
     public int CreatureId { get; set; }
     public List<int> CellIndices { get; } = new();
-    public List<List<int>> LocalClusters { get; } = new();
     public List<int> SeveredCellIndices { get; } = new();
+    public List<List<int>> LocalClusters { get; } = new();
+
+    // Cached 1st-ring neighbors per cell for O(N) local orientation computation
+    public List<List<int>> CellNeighbors { get; } = new();
     public HashSet<int> CellIndexSet { get; } = new();
     public List<int> SpringIndices { get; } = new();
     public List<AngularConstraint> AngularConstraints { get; } = new();
@@ -87,19 +105,22 @@ public partial class Creature : Node2D
 
     private Camera2D _playerCamera;
     private bool _isPlayerControlled = false;
-    
+
     public Dictionary<Vector2I, CellData> OriginalBlueprint { get; set; } = new();
     public SpatialGrid CollisionGrid { get; set; }
-    
+
     public Team Team { get; set; } = Team.Neutral;
 
     public float CurrentThrustInput { get; private set; }
     public float CurrentTurnInput { get; private set; }
 
     private float unifiedAngle = 0f;
-    
+
     private MultiMeshInstance2D multiMeshInstance;
     private static Shader cellCircleShader;
+
+    private bool _prevDebugSprings = false;
+    private bool _prevDebugOrientations = false;
 
     #endregion
 
@@ -118,26 +139,26 @@ public partial class Creature : Node2D
         cellCircleShader ??= new Shader
         {
             Code = @"
-            shader_type canvas_item;
+        shader_type canvas_item;
 
-            void fragment() {
-                vec2 center = vec2(0.5, 0.5);
-                float dist = distance(UV, center);
-                
-                float alpha = 1.0 - smoothstep(0.48, 0.50, dist);
-                if (alpha <= 0.0) discard;
+        void fragment() {
+            vec2 center = vec2(0.5, 0.5);
+            float dist = distance(UV, center);
+            
+            float alpha = 1.0 - smoothstep(0.48, 0.50, dist);
+            if (alpha <= 0.0) discard;
 
-                vec2 highlightCenter = center + vec2(-0.12, -0.12);
-                float highlightDist = distance(UV, highlightCenter);
-                float highlightMask = 1.0 - smoothstep(0.12, 0.15, highlightDist);
+            vec2 highlightCenter = center + vec2(-0.12, -0.12);
+            float highlightDist = distance(UV, highlightCenter);
+            float highlightMask = 1.0 - smoothstep(0.12, 0.15, highlightDist);
 
-                vec4 baseCol = COLOR;
-                vec3 highlightRGB = vec3(1.0, 1.0, 1.0);
-                
-                vec3 finalRGB = mix(baseCol.rgb, highlightRGB, highlightMask * 0.4);
-                COLOR = vec4(finalRGB, baseCol.a * alpha);
-            }
-            "
+            vec4 baseCol = COLOR;
+            vec3 highlightRGB = vec3(1.0, 1.0, 1.0);
+            
+            vec3 finalRGB = mix(baseCol.rgb, highlightRGB, highlightMask * 0.4);
+            COLOR = vec4(finalRGB, baseCol.a * alpha);
+        }
+        "
         };
 
         var shaderMaterial = new ShaderMaterial { Shader = cellCircleShader };
@@ -154,12 +175,105 @@ public partial class Creature : Node2D
         {
             Name = "CellMultiMesh",
             Multimesh = multiMesh,
-            Material = shaderMaterial
+            Material = shaderMaterial,
+            ShowBehindParent = true
         };
 
         AddChild(multiMeshInstance);
     }
     
+    public void RecalculateLocalCurls(CellDataStore cells)
+    {
+        int count = CellIndices.Count;
+        if (count == 0) return;
+
+        var existingHexes = new HashSet<Vector2I>();
+        var cellIndexToLocalMap = new Dictionary<int, int>();
+
+        for (int i = 0; i < count; i++)
+        {
+            int idx = CellIndices[i];
+            existingHexes.Add(cells.HexPosition[idx]);
+            cellIndexToLocalMap[idx] = i;
+        }
+
+        Vector2I[] hexNeighborDirections =
+        {
+            new(1, 0), new(-1, 0),
+            new(0, 1), new(0, -1),
+            new(1, -1), new(-1, 1)
+        };
+
+        var rawCurls = new Vector2[count];
+
+        // 1. Calculate open-sides curl vectors based on CURRENT surviving hex positions
+        for (int i = 0; i < count; i++)
+        {
+            int cellIdx = CellIndices[i];
+            Vector2I hexPos = cells.HexPosition[cellIdx];
+            Vector2 openSum = Vector2.Zero;
+
+            foreach (var dir in hexNeighborDirections)
+            {
+                Vector2I neighborHex = hexPos + dir;
+                if (!existingHexes.Contains(neighborHex))
+                {
+                    openSum += HexGrid.HexToWorld(dir);
+                }
+            }
+
+            if (openSum.LengthSquared() > 0.0001f)
+            {
+                Vector2 outwardNormal = openSum.Normalized();
+                rawCurls[i] = new Vector2(-outwardNormal.Y, outwardNormal.X);
+            }
+            else
+            {
+                rawCurls[i] = Vector2.Zero;
+            }
+        }
+
+        // 2. Smooth / propagate to interior cells
+        var smoothedCurls = new Vector2[count];
+        int passes = 2;
+
+        for (int pass = 0; pass < passes; pass++)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 sum = rawCurls[i];
+                float weight = 1.0f;
+
+                if (i < CellNeighbors.Count)
+                {
+                    var neighbors = CellNeighbors[i];
+                    for (int n = 0; n < neighbors.Count; n++)
+                    {
+                        int neighborCellIdx = neighbors[n];
+                        if (cellIndexToLocalMap.TryGetValue(neighborCellIdx, out int neighborLocalIdx))
+                        {
+                            sum += rawCurls[neighborLocalIdx];
+                            weight += 1.0f;
+                        }
+                    }
+                }
+
+                smoothedCurls[i] = sum / weight;
+            }
+
+            Array.Copy(smoothedCurls, rawCurls, count);
+        }
+
+        // 3. Store directly into CellDataStore!
+        for (int i = 0; i < count; i++)
+        {
+            int cellIdx = CellIndices[i];
+            cells.LocalCurl[cellIdx] = rawCurls[i].LengthSquared() > 0.0001f 
+                ? rawCurls[i].Normalized() 
+                : Vector2.Zero;
+        }
+    }
+
     public void SetPlayerControlled(bool enabled)
     {
         _isPlayerControlled = enabled;
@@ -177,6 +291,7 @@ public partial class Creature : Node2D
                 };
                 AddChild(_playerCamera);
             }
+
             _playerCamera.MakeCurrent();
         }
         else if (_playerCamera != null)
@@ -194,6 +309,7 @@ public partial class Creature : Node2D
         {
             centerOfMass += cells.Position[CellIndices[i]];
         }
+
         return centerOfMass / CellIndices.Count;
     }
 
@@ -201,29 +317,98 @@ public partial class Creature : Node2D
     {
         if (CellIndices.Count == 0) return;
 
-        Vector2 com = GetCenterOfMass(cells);
-        float sCross = 0f;
-        float sDot = 0f;
+        // Derive orientation purely from physical neighbor layout (no kinematic angle overrides)
+        for (int i = 0; i < CellIndices.Count; i++)
+        {
+            int idx = CellIndices[i];
+            Vector2 posA = cells.Position[idx];
+            Vector2 bpA = cells.LocalBlueprintPosition[idx];
+
+            if (i >= CellNeighbors.Count) continue;
+            var neighbors = CellNeighbors[i];
+
+            float sCross = 0f;
+            float sDot = 0f;
+
+            for (int n = 0; n < neighbors.Count; n++)
+            {
+                int nIdx = neighbors[n];
+                Vector2 p = cells.LocalBlueprintPosition[nIdx] - bpA;
+                Vector2 r = cells.Position[nIdx] - posA;
+
+                sCross += p.X * r.Y - p.Y * r.X;
+                sDot += p.X * r.X + p.Y * r.Y;
+            }
+
+            if (neighbors.Count > 0 && (Mathf.Abs(sCross) > 0.0001f || Mathf.Abs(sDot) > 0.0001f))
+            {
+                float localAngle = Mathf.Atan2(sCross, sDot);
+                cells.Orientation[idx] = Vector2.FromAngle(localAngle - Mathf.Pi / 2f);
+            }
+            else if (cells.Velocity[idx].LengthSquared() > 0.01f)
+            {
+                cells.Orientation[idx] = cells.Velocity[idx].Normalized();
+            }
+        }
+
+        // Update global unified angle for camera tracking based on average forward vector
+        Vector2 avgFacing = Vector2.Zero;
+        for (int i = 0; i < CellIndices.Count; i++)
+        {
+            avgFacing += cells.Orientation[CellIndices[i]];
+        }
+
+        if (avgFacing.LengthSquared() > 0.001f)
+        {
+            unifiedAngle = avgFacing.Angle() + Mathf.Pi / 2f;
+        }
+    }
+
+    public void ApplySteeringForces(CellDataStore cells)
+    {
+        if (CellIndices.Count == 0) return;
+
+        float turnInput = CurrentTurnInput;   // -1.0 to +1.0
+        float thrustInput = CurrentThrustInput; // 0.0 to 1.0
+
+        // Length factor: longer creatures generate baseline forward propulsion while flexing/turning
+        float lengthFactor = Mathf.Clamp(CellIndices.Count / 25.0f, 0.2f, 1.2f);
+        float turnDrivenThrust = Mathf.Abs(turnInput) * 0.40f * lengthFactor;
+
+        // Use whichever thrust is higher (player pressing W OR turning forward momentum)
+        float effectiveThrust = Mathf.Max(thrustInput, turnDrivenThrust);
 
         for (int i = 0; i < CellIndices.Count; i++)
         {
             int idx = CellIndices[i];
-            Vector2 p = cells.LocalBlueprintPosition[idx];
-            Vector2 r = cells.Position[idx] - com;
+            if (cells.Mass[idx] <= 0f) continue;
 
-            sCross += p.X * r.Y - p.Y * r.X;
-            sDot += p.X * r.X + p.Y * r.Y;
-        }
+            CellTypeProperties props = CellProperties.Properties[cells.Type[idx]];
 
-        if (Mathf.Abs(sCross) > 0.0001f || Mathf.Abs(sDot) > 0.0001f)
-        {
-            unifiedAngle = Mathf.Atan2(sCross, sDot);
-        }
+            // 1. Forward Thrust (Coupled to turning + length)
+            if (effectiveThrust > 0f)
+            {
+                float swimForce = props.SwimSpeed * GlobalSwimSpeedMultiplier * effectiveThrust;
+                Vector2 thrustForce = cells.Orientation[idx] * swimForce;
+                cells.Acceleration[idx] += thrustForce * cells.InvMass[idx];
+            }
 
-        Vector2 unifiedHeading = ForwardDirection;
-        for (int i = 0; i < CellIndices.Count; i++)
-        {
-            cells.Orientation[CellIndices[i]] = unifiedHeading;
+            // 2. Local Curl Turning Force directly from CellDataStore
+            if (Mathf.Abs(turnInput) > 0.01f)
+            {
+                Vector2 localCurl = cells.LocalCurl[idx]; // Direct SoA array access!
+                if (localCurl.LengthSquared() > 0.0001f)
+                {
+                    float rotAngle = cells.Orientation[idx].Angle() + Mathf.Pi / 2f;
+                    Vector2 worldCurl = localCurl.Rotated(rotAngle);
+
+                    float headBonus = cells.SteeringWeight[idx] > 0.7f ? 1.8f : 1.0f;
+                    float turnForceMag = props.SwimSpeed * GlobalTurnSpeedMultiplier * turnInput * headBonus;
+
+                    Vector2 turnForce = worldCurl * turnForceMag;
+                    cells.Acceleration[idx] += turnForce * cells.InvMass[idx];
+                }
+            }
         }
     }
 
@@ -241,54 +426,6 @@ public partial class Creature : Node2D
 
         CurrentThrustInput = Mathf.Clamp(thrust, 0f, 1f);
         CurrentTurnInput = Mathf.Clamp(turn, -1f, 1f);
-    }
-
-    public void ApplySteeringForces(CellDataStore cells)
-    {
-        if (CellIndices.Count == 0) return;
-        if (CurrentThrustInput <= 0f && Mathf.Abs(CurrentTurnInput) <= 0.01f) return;
-
-        Vector2 com = GetCenterOfMass(cells);
-        Vector2 creatureForward = ForwardDirection;
-
-        for (int i = 0; i < CellIndices.Count; i++)
-        {
-            int idx = CellIndices[i];
-            CellTypeProperties props = CellProperties.Properties[cells.Type[idx]];
-
-            // 1. Forward Thrust
-            if (CurrentThrustInput > 0f)
-            {
-                float swimForce = props.SwimSpeed * GlobalSwimSpeedMultiplier;
-                Vector2 force = creatureForward * CurrentThrustInput * swimForce;
-                if (cells.Mass[idx] > 0f)
-                {
-                    cells.Acceleration[idx] += force * cells.InvMass[idx];
-                }
-            }
-
-            // 2. Turning Torque (Boosted to overcome Moment of Inertia I = sum m*r^2)
-            if (Mathf.Abs(CurrentTurnInput) > 0.01f)
-            {
-                Vector2 relativePos = cells.Position[idx] - com;
-                float distFromCom = relativePos.Length();
-
-                if (distFromCom > 0.001f)
-                {
-                    Vector2 tangentialDir_CW = new Vector2(-relativePos.Y, relativePos.X) / distFromCom;
-                
-                    // Boosted multiplier from 15.0f -> 1000.0f to overcome Moment of Inertia
-                    float turnForce = props.TurnSpeed * GlobalTurnSpeedMultiplier * 15.0f;
-                    float weightedTurnForce = turnForce * cells.SteeringWeight[idx];
-
-                    Vector2 force = tangentialDir_CW * CurrentTurnInput * weightedTurnForce * TurnSensitivity;
-                    if (cells.Mass[idx] > 0f)
-                    {
-                        cells.Acceleration[idx] += force * cells.InvMass[idx];
-                    }
-                }
-            }
-        }
     }
 
     public void RegrowBlueprintCells(CellDataStore cells, SpringDataStore springs, float delta)
@@ -327,14 +464,16 @@ public partial class Creature : Node2D
                 {
                     Vector2I neighborHex = parentHex + dir;
 
-                    if (!existingHexes.Contains(neighborHex) && OriginalBlueprint.TryGetValue(neighborHex, out var cellData))
+                    if (!existingHexes.Contains(neighborHex) &&
+                        OriginalBlueprint.TryGetValue(neighborHex, out var cellData))
                     {
                         CellTypeProperties props = CellProperties.Properties[cellData.Type];
                         Vector2 blueprintPos = HexGrid.HexToWorld(cellData.HexPosition);
                         Vector2 blueprintOffset = HexGrid.HexToWorld(dir);
                         Vector2 spawnPos = cells.Position[parentIdx] + blueprintOffset.Rotated(CurrentAngle);
 
-                        int newCellIdx = cells.AddCell(spawnPos, blueprintPos, cellData.HexPosition, cellData.Type, props, CreatureId);
+                        int newCellIdx = cells.AddCell(spawnPos, blueprintPos, cellData.HexPosition, cellData.Type,
+                            props, CreatureId);
                         cells.Mass[newCellIdx] *= GlobalMassMultiplier;
                         cells.InvMass[newCellIdx] = cells.Mass[newCellIdx] > 0f ? 1.0f / cells.Mass[newCellIdx] : 0f;
                         cells.Radius[newCellIdx] *= GlobalRadiusMultiplier;
@@ -359,15 +498,16 @@ public partial class Creature : Node2D
         if (regrownThisFrame > 0)
         {
             RecalculateSurfaceFlags(cells);
-            CreatureBuilder.CalculateCellSteeringWeights(this, cells);
+            RecalculateLocalCurls(cells);
         }
     }
 
     private void RebuildSpringsForCell(int newCellIdx, CellDataStore cells, SpringDataStore springs)
     {
-        Vector2I[] hexNeighborDirections = {
-            new(1, 0),  new(-1, 0),
-            new(0, 1),  new(0, -1),
+        Vector2I[] hexNeighborDirections =
+        {
+            new(1, 0), new(-1, 0),
+            new(0, 1), new(0, -1),
             new(1, -1), new(-1, 1)
         };
 
@@ -429,7 +569,8 @@ public partial class Creature : Node2D
                     float averageUnbend = (unbendA + unbendC) / 2.0f;
                     float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 1f;
 
-                    float restingLength = cells.LocalBlueprintPosition[cellA].DistanceTo(cells.LocalBlueprintPosition[cellC]);
+                    float restingLength = cells.LocalBlueprintPosition[cellA]
+                        .DistanceTo(cells.LocalBlueprintPosition[cellC]);
 
                     AddSpring(cellA, cellC, restingLength, effectiveStiffness, springs, regrownMaturity);
                 }
@@ -449,7 +590,8 @@ public partial class Creature : Node2D
                     float averageUnbend = (unbendNew + unbendD) / 2.0f;
                     float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 0.70f;
 
-                    float restingLength = cells.LocalBlueprintPosition[newCellIdx].DistanceTo(cells.LocalBlueprintPosition[cellD1]);
+                    float restingLength = cells.LocalBlueprintPosition[newCellIdx]
+                        .DistanceTo(cells.LocalBlueprintPosition[cellD1]);
 
                     AddSpring(newCellIdx, cellD1, restingLength, effectiveStiffness, springs, regrownMaturity);
                 }
@@ -473,6 +615,7 @@ public partial class Creature : Node2D
             {
                 if (existingHexes.Contains(cells.HexPosition[idx] + dir)) neighborCount++;
             }
+
             if (neighborCount < 6) ring1Hexes.Add(cells.HexPosition[idx]);
         }
 
@@ -494,6 +637,7 @@ public partial class Creature : Node2D
                     break;
                 }
             }
+
             cells.IsSurfaceCell[idx] = isRing2;
         }
     }
@@ -524,8 +668,11 @@ public partial class Creature : Node2D
                 {
                     if (springs.CellAIndex[s] == current || springs.CellBIndex[s] == current)
                     {
-                        int neighbor = (springs.CellAIndex[s] == current) ? springs.CellBIndex[s] : springs.CellAIndex[s];
-                        if (!visited.Contains(neighbor) && CellIndexSet.Contains(neighbor) && !cells.IsSevered[neighbor])
+                        int neighbor = (springs.CellAIndex[s] == current)
+                            ? springs.CellBIndex[s]
+                            : springs.CellAIndex[s];
+                        if (!visited.Contains(neighbor) && CellIndexSet.Contains(neighbor) &&
+                            !cells.IsSevered[neighbor])
                         {
                             visited.Add(neighbor);
                             queue.Enqueue(neighbor);
@@ -574,6 +721,7 @@ public partial class Creature : Node2D
                     break;
                 }
             }
+
             if (!valid)
             {
                 LocalClusters.RemoveAt(i);
@@ -581,7 +729,6 @@ public partial class Creature : Node2D
         }
 
         RecalculateSurfaceFlags(cells);
-        CreatureBuilder.CalculateCellSteeringWeights(this, cells);
     }
 
     public void UpdateRenderInstances(CellDataStore cells)
@@ -602,14 +749,17 @@ public partial class Creature : Node2D
             Color baseColor = CellProperties.Properties[cells.Type[idx]].DrawColor;
 
             float health = cells.Health[idx];
-            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * health, baseColor.V * (0.3f + 0.7f * health), baseColor.A);
+            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * health, baseColor.V * (0.3f + 0.7f * health),
+                baseColor.A);
 
             float heatFactor = Mathf.Clamp((cells.Temperature[idx] - 40f) / 120f, 0f, 1f);
             Color heatGlowColor = new Color(1.0f, 0.3f, 0.05f);
             Color finalColor = healthColor.Lerp(heatGlowColor, heatFactor * 0.85f);
 
             float diameter = cells.Radius[idx] * 2.0f;
-            Transform2D xform = new Transform2D(0f, new Vector2(diameter, diameter), 0f, cells.Position[idx]);
+            // Convert world cell position to local node space so MultiMesh aligns perfectly
+            Vector2 localPos = ToLocal(cells.Position[idx]);
+            Transform2D xform = new Transform2D(0f, new Vector2(diameter, diameter), 0f, localPos);
 
             mm.SetInstanceTransform2D(i, xform);
             mm.SetInstanceColor(i, finalColor);
@@ -622,7 +772,8 @@ public partial class Creature : Node2D
             Color darkGrey = new Color(0.18f, 0.18f, 0.18f, cells.Health[idx]);
 
             float diameter = cells.Radius[idx] * 2.0f;
-            Transform2D xform = new Transform2D(0f, new Vector2(diameter, diameter), 0f, cells.Position[idx]);
+            Vector2 localPos = ToLocal(cells.Position[idx]);
+            Transform2D xform = new Transform2D(0f, new Vector2(diameter, diameter), 0f, localPos);
 
             int instanceIdx = CellIndices.Count + i;
             mm.SetInstanceTransform2D(instanceIdx, xform);
@@ -635,7 +786,8 @@ public partial class Creature : Node2D
         }
     }
 
-    public void RemoveCell(int cellIndex, CellDataStore cells, SpringDataStore springs, IReadOnlyList<Creature> allCreatures = null)
+    public void RemoveCell(int cellIndex, CellDataStore cells, SpringDataStore springs,
+        IReadOnlyList<Creature> allCreatures = null)
     {
         CellIndices.Remove(cellIndex);
         CellIndexSet.Remove(cellIndex);
@@ -723,9 +875,23 @@ public partial class Creature : Node2D
             var constraint = AngularConstraints[i];
             bool modified = false;
 
-            if (constraint.CellA == oldIndex) { constraint.CellA = newIndex; modified = true; }
-            if (constraint.CellB == oldIndex) { constraint.CellB = newIndex; modified = true; }
-            if (constraint.CellC == oldIndex) { constraint.CellC = newIndex; modified = true; }
+            if (constraint.CellA == oldIndex)
+            {
+                constraint.CellA = newIndex;
+                modified = true;
+            }
+
+            if (constraint.CellB == oldIndex)
+            {
+                constraint.CellB = newIndex;
+                modified = true;
+            }
+
+            if (constraint.CellC == oldIndex)
+            {
+                constraint.CellC = newIndex;
+                modified = true;
+            }
 
             if (modified)
             {
@@ -748,7 +914,8 @@ public partial class Creature : Node2D
         connectedCellPairs.Add(GetPairKey(cellA, cellB));
     }
 
-    public void AddSpring(int cellA, int cellB, float restingLength, float baseStiffness, SpringDataStore springs, float maturity = 1.0f)
+    public void AddSpring(int cellA, int cellB, float restingLength, float baseStiffness, SpringDataStore springs,
+        float maturity = 1.0f)
     {
         int springIdx = springs.AddSpring(cellA, cellB, restingLength, baseStiffness, maturity);
         SpringIndices.Add(springIdx);
@@ -766,20 +933,31 @@ public partial class Creature : Node2D
         int id2 = (idA < idB) ? idB : idA;
         return (long)id1 << 32 | (long)id2;
     }
-    
+
     public override void _Process(double delta)
     {
-        if (_isPlayerControlled && _playerCamera != null)
+        var parentManager = GetParent() as CreaturePhysicsManager ??
+                            GetNodeOrNull<CreaturePhysicsManager>("../CreaturePhysicsManager");
+        if (parentManager != null && CellIndices.Count > 0)
         {
-            // Center camera using CreaturePhysicsManager's Cells store if assigned
-            var parentManager = GetParent() as CreaturePhysicsManager ?? GetNodeOrNull<CreaturePhysicsManager>("../CreaturePhysicsManager");
-            if (parentManager != null)
+            Vector2 com = GetCenterOfMass(parentManager.Cells);
+            GlobalPosition = com; // Keep Creature Node2D centered on its physical Center of Mass
+
+            if (_isPlayerControlled && _playerCamera != null)
             {
-                _playerCamera.GlobalPosition = GetCenterOfMass(parentManager.Cells);
+                _playerCamera.GlobalPosition = com;
             }
         }
+
+        // Trigger redraw when debug toggles are active OR on the exact frame they turn OFF (to clear canvas)
+        if (DebugDrawRadialSprings || DebugDrawCellOrientations || _prevDebugSprings || _prevDebugOrientations)
+        {
+            QueueRedraw();
+            _prevDebugSprings = DebugDrawRadialSprings;
+            _prevDebugOrientations = DebugDrawCellOrientations;
+        }
     }
-    
+
     public override void _UnhandledInput(InputEvent @event)
     {
         if (!_isPlayerControlled || _playerCamera == null) return;
@@ -802,6 +980,69 @@ public partial class Creature : Node2D
             float clampedX = Mathf.Clamp(currentZoom.X, 0.3f, 2.5f);
             float clampedY = Mathf.Clamp(currentZoom.Y, 0.3f, 2.5f);
             _playerCamera.Zoom = new Vector2(clampedX, clampedY);
+        }
+    }
+
+    public override void _Draw()
+    {
+        base._Draw();
+
+        var parentManager = GetParent() as CreaturePhysicsManager ??
+                            GetNodeOrNull<CreaturePhysicsManager>("../CreaturePhysicsManager");
+        if (parentManager == null) return;
+
+        var cells = parentManager.Cells;
+        var springs = parentManager.Springs;
+
+        // 1. Debug Draw Radial Springs
+        if (DebugDrawRadialSprings)
+        {
+            for (int i = 0; i < SpringIndices.Count; i++)
+            {
+                int s = SpringIndices[i];
+                int a = springs.CellAIndex[s];
+                int b = springs.CellBIndex[s];
+
+                if (a >= cells.Count || b >= cells.Count) continue;
+
+                Vector2 posA = ToLocal(cells.Position[a]);
+                Vector2 posB = ToLocal(cells.Position[b]);
+
+                float restLen = springs.RestingLength[s];
+                float currLen = cells.Position[a].DistanceTo(cells.Position[b]);
+                float strain = (currLen - restLen) / Mathf.Max(restLen, 0.001f);
+
+                Color springColor;
+                if (Mathf.Abs(strain) < 0.03f)
+                {
+                    springColor = new Color(0f, 1f, 0f, 0.6f); // Green = Resting
+                }
+                else if (strain > 0f)
+                {
+                    float t = Mathf.Clamp(strain / 0.20f, 0f, 1f);
+                    springColor = new Color(0f, 1f, 0f, 0.6f).Lerp(new Color(0f, 0.4f, 1f, 0.9f), t); // Blue = Tension
+                }
+                else
+                {
+                    float t = Mathf.Clamp(-strain / 0.20f, 0f, 1f);
+                    springColor =
+                        new Color(0f, 1f, 0f, 0.6f).Lerp(new Color(1f, 0.1f, 0.1f, 0.9f), t); // Red = Compression
+                }
+
+                DrawLine(posA, posB, springColor, 1.5f);
+            }
+        }
+
+        // 2. Debug Draw Cell Orientations
+        if (DebugDrawCellOrientations)
+        {
+            for (int i = 0; i < CellIndices.Count; i++)
+            {
+                int idx = CellIndices[i];
+                Vector2 localPos = ToLocal(cells.Position[idx]);
+                Vector2 orientation = cells.Orientation[idx];
+                DrawLine(localPos, localPos + orientation * 12.0f, new Color(1f, 1f, 0f, 0.8f), 2.0f);
+            }
         }
     }
 }

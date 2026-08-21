@@ -1,6 +1,6 @@
 using System;
 
-namespace SpaceSurvival.Creatures.Physics;
+namespace SpaceSurvival.Core;
 
 public class SpringDataStore
 {
