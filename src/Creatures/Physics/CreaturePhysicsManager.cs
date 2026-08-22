@@ -136,9 +136,7 @@ public partial class CreaturePhysicsManager : Node
 
         for (int s = 0; s < substeps; s++)
         {
-            // 2a. Steering & Velocity Prediction (Parallel)
-            _profStopwatch.Restart();
-            
+            // 2a. Steering Input
             for (int c = 0; c < _creatures.Count; c++)
             {
                 var creature = _creatures[c];
@@ -149,17 +147,9 @@ public partial class CreaturePhysicsManager : Node
                 creature.ApplySteeringForces(Cells);
             }
 
-            Parallel.For(0, totalCellCount, i =>
-            {
-                if (Cells.Mass[i] <= 0f) return;
-
-                Cells.Velocity[i] += Cells.Acceleration[i] * subDelta;
-                Cells.Acceleration[i] = Vector2.Zero;
-                Cells.Velocity[i] *= 0.999f;
-
-                Cells.PreviousPosition[i] = Cells.Position[i];
-                Cells.Position[i] += Cells.Velocity[i] * subDelta;
-            });
+            // 2a-SIMD. Multi-Threaded SIMD Velocity & Position Prediction
+            _profStopwatch.Restart();
+            PhysicsSIMDKernels.IntegrateAndPredictParallelSIMD(Cells, totalCellCount, subDelta);
             _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
 
             // 2b. XPBD Internal Springs & Angular Constraints
@@ -185,7 +175,7 @@ public partial class CreaturePhysicsManager : Node
             });
             _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2c. Inter-Creature Collisions (MULTI-THREADED SWEEP OVER SURFACE CELL INDICES)
+            // 2c. Inter-Creature Collisions
             _profStopwatch.Restart();
             Parallel.For(0, _allSurfaceCellIndices.Count, indexA =>
             {
@@ -236,13 +226,7 @@ public partial class CreaturePhysicsManager : Node
             _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
 
             // 2e. Velocity Derivation
-            Parallel.For(0, totalCellCount, i =>
-            {
-                if (subDelta > 0.00001f)
-                {
-                    Cells.Velocity[i] = (Cells.Position[i] - Cells.PreviousPosition[i]) / subDelta;
-                }
-            });
+            PhysicsSIMDKernels.DeriveVelocitySIMD(Cells, totalCellCount, subDelta);
         }
 
         // --- STEP 3: System Updates & Segmentation ---
