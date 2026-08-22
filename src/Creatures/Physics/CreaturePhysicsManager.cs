@@ -118,10 +118,10 @@ public partial class CreaturePhysicsManager : Node
             }
         }
 
-        for (int c = 0; c < _creatures.Count; c++)
+        Parallel.For(0, _creatures.Count, c =>
         {
             _creatures[c].UpdateCellOrientations(Cells);
-        }
+        });
 
         _timeGridClear = _profStopwatch.Elapsed.TotalMilliseconds;
 
@@ -152,24 +152,37 @@ public partial class CreaturePhysicsManager : Node
             PhysicsSIMDKernels.IntegrateAndPredictParallelSIMD(Cells, totalCellCount, subDelta);
             _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2b. XPBD Internal Springs & Angular Constraints
+            // 2b. XPBD Internal Springs & Constraints (MULTI-THREADED + SIMD!)
             _profStopwatch.Restart();
             Parallel.For(0, _creatures.Count, c =>
             {
                 var creature = _creatures[c];
 
-                // 1. Radial Distance Springs
-                _forceManager.ApplyRadialSpringForces(creature.SpringIndices, Springs, Cells, creature.GlobalStiffnessMultiplier, subDelta);
+                // 1. Radial Distance Springs (Per-Creature Parallel SIMD)
+                PhysicsSIMDKernels.ApplyRadialSpringForcesSIMD(
+                    creature.SpringIndices, 
+                    Springs, 
+                    Cells, 
+                    creature.GlobalStiffnessMultiplier, 
+                    subDelta);
 
                 // 2. Angular Hinge Constraints
-                _forceManager.SolveAngularConstraints(creature.AngularConstraints, Cells, creature.GlobalUnbendMultiplier, subDelta);
+                _forceManager.SolveAngularConstraints(
+                    creature.AngularConstraints, 
+                    Cells, 
+                    creature.GlobalUnbendMultiplier, 
+                    subDelta);
 
                 // 3. 2D PBD Shape Matching
                 if (creature.EnableShapeMatching)
                 {
                     for (int cl = 0; cl < creature.LocalClusters.Count; cl++)
                     {
-                        _forceManager.ApplyShapeMatching(creature.LocalClusters[cl], Cells, creature.ShapeMatchingWeight, subDelta);
+                        _forceManager.ApplyShapeMatching(
+                            creature.LocalClusters[cl], 
+                            Cells, 
+                            creature.ShapeMatchingWeight, 
+                            subDelta);
                     }
                 }
             });

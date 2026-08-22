@@ -10,65 +10,6 @@ namespace SpaceSurvival.Creatures.Physics;
 public class CreatureForceManager
 {
     /// <summary>
-    /// XPBD Radial Spring Solver operating on a specific creature's spring index list.
-    /// Multi-thread safe when run per-creature.
-    /// </summary>
-    public void ApplyRadialSpringForces(List<int> springIndices, SpringDataStore springs, CellDataStore cells,
-        float globalStiffnessMult, float subDelta)
-    {
-        int count = springIndices.Count;
-        if (count == 0) return;
-
-        float dt2 = subDelta * subDelta;
-        float globalStiffMult = MathF.Max(globalStiffnessMult, 0.0001f);
-
-        for (int i = 0; i < count; i++)
-        {
-            int springIdx = springIndices[i];
-            int a = springs.CellAIndex[springIdx];
-            int b = springs.CellBIndex[springIdx];
-
-            Vector2 axis = cells.Position[a] - cells.Position[b];
-            float currentLength = axis.Length();
-
-            if (currentLength < 0.0001f) continue;
-
-            float restingLength = springs.RestingLength[springIdx];
-            float constraintC = currentLength - restingLength;
-            Vector2 n = axis / currentLength;
-
-            float wA = cells.InvMass[a];
-            float wB = cells.InvMass[b];
-            float wSum = wA + wB;
-
-            if (wSum <= 0f) continue;
-
-            // Progressive Non-Linear Compression Hardening (Anti-Buckling)
-            float compressionMult = 1.0f;
-            if (constraintC < 0f && restingLength > 0.0001f)
-            {
-                float compressionRatio = currentLength / restingLength; // Goes from 1.0 down to 0.0
-    
-                // As compression ratio drops below 0.60 (bending sharply), stiffness ramps up aggressively!
-                float invRatio = 1.0f / MathF.Max(compressionRatio, 0.10f);
-                compressionMult = MathF.Min(invRatio * invRatio * invRatio, 25.0f);
-            }
-
-            float effectiveStiffness = springs.BaseStiffness[springIdx] * globalStiffMult * compressionMult *
-                                       springs.Maturity[springIdx];
-
-            float compliance = 1.0f / MathF.Max(effectiveStiffness, 0.0001f);
-            float alphaTilde = compliance / dt2;
-
-            float deltaLambda = (-constraintC) / (wSum + alphaTilde);
-            Vector2 impulse = n * deltaLambda;
-
-            cells.Position[a] += impulse * wA;
-            cells.Position[b] -= impulse * wB;
-        }
-    }
-
-    /// <summary>
     /// Solves all angular hinge constraints for a specific creature.
     /// Multi-thread safe when run per-creature.
     /// </summary>

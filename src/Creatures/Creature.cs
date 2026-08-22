@@ -94,6 +94,7 @@ public partial class Creature : Node2D
     public int CreatureId { get; set; }
     public List<int> CellIndices { get; } = new();
     public List<int> SeveredCellIndices { get; } = new();
+    
     public List<List<int>> LocalClusters { get; } = new();
 
     // Cached 1st-ring neighbors per cell for O(N) local orientation computation
