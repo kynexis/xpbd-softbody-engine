@@ -390,32 +390,44 @@ public static class PhysicsSIMDKernels
                 Vector128.Divide(Vector128.Negate(vAngleError), Vector128.Add(vSumGradients, vAlphaTilde));
 
             // Apply direct positional corrections
-            cells.Position[a0] += new Godot.Vector2(vGradAx.GetElement(0) * vWA.GetElement(0) * vDeltaLambda.GetElement(0),
+            cells.Position[a0] += new Godot.Vector2(
+                vGradAx.GetElement(0) * vWA.GetElement(0) * vDeltaLambda.GetElement(0),
                 vGradAy.GetElement(0) * vWA.GetElement(0) * vDeltaLambda.GetElement(0));
-            cells.Position[b0] += new Godot.Vector2(vGradBx.GetElement(0) * vWB.GetElement(0) * vDeltaLambda.GetElement(0),
+            cells.Position[b0] += new Godot.Vector2(
+                vGradBx.GetElement(0) * vWB.GetElement(0) * vDeltaLambda.GetElement(0),
                 vGradBy.GetElement(0) * vWB.GetElement(0) * vDeltaLambda.GetElement(0));
-            cells.Position[c0] += new Godot.Vector2(vGradCx.GetElement(0) * vWC.GetElement(0) * vDeltaLambda.GetElement(0),
+            cells.Position[c0] += new Godot.Vector2(
+                vGradCx.GetElement(0) * vWC.GetElement(0) * vDeltaLambda.GetElement(0),
                 vGradCy.GetElement(0) * vWC.GetElement(0) * vDeltaLambda.GetElement(0));
 
-            cells.Position[a1] += new Godot.Vector2(vGradAx.GetElement(1) * vWA.GetElement(1) * vDeltaLambda.GetElement(1),
+            cells.Position[a1] += new Godot.Vector2(
+                vGradAx.GetElement(1) * vWA.GetElement(1) * vDeltaLambda.GetElement(1),
                 vGradAy.GetElement(1) * vWA.GetElement(1) * vDeltaLambda.GetElement(1));
-            cells.Position[b1] += new Godot.Vector2(vGradBx.GetElement(1) * vWB.GetElement(1) * vDeltaLambda.GetElement(1),
+            cells.Position[b1] += new Godot.Vector2(
+                vGradBx.GetElement(1) * vWB.GetElement(1) * vDeltaLambda.GetElement(1),
                 vGradBy.GetElement(1) * vWB.GetElement(1) * vDeltaLambda.GetElement(1));
-            cells.Position[c1] += new Godot.Vector2(vGradCx.GetElement(1) * vWC.GetElement(1) * vDeltaLambda.GetElement(1),
+            cells.Position[c1] += new Godot.Vector2(
+                vGradCx.GetElement(1) * vWC.GetElement(1) * vDeltaLambda.GetElement(1),
                 vGradCy.GetElement(1) * vWC.GetElement(1) * vDeltaLambda.GetElement(1));
 
-            cells.Position[a2] += new Godot.Vector2(vGradAx.GetElement(2) * vWA.GetElement(2) * vDeltaLambda.GetElement(2),
+            cells.Position[a2] += new Godot.Vector2(
+                vGradAx.GetElement(2) * vWA.GetElement(2) * vDeltaLambda.GetElement(2),
                 vGradAy.GetElement(2) * vWA.GetElement(2) * vDeltaLambda.GetElement(2));
-            cells.Position[b2] += new Godot.Vector2(vGradBx.GetElement(2) * vWB.GetElement(2) * vDeltaLambda.GetElement(2),
+            cells.Position[b2] += new Godot.Vector2(
+                vGradBx.GetElement(2) * vWB.GetElement(2) * vDeltaLambda.GetElement(2),
                 vGradBy.GetElement(2) * vWB.GetElement(2) * vDeltaLambda.GetElement(2));
-            cells.Position[c2] += new Godot.Vector2(vGradCx.GetElement(2) * vWC.GetElement(2) * vDeltaLambda.GetElement(2),
+            cells.Position[c2] += new Godot.Vector2(
+                vGradCx.GetElement(2) * vWC.GetElement(2) * vDeltaLambda.GetElement(2),
                 vGradCy.GetElement(2) * vWC.GetElement(2) * vDeltaLambda.GetElement(2));
 
-            cells.Position[a3] += new Godot.Vector2(vGradAx.GetElement(3) * vWA.GetElement(3) * vDeltaLambda.GetElement(3),
+            cells.Position[a3] += new Godot.Vector2(
+                vGradAx.GetElement(3) * vWA.GetElement(3) * vDeltaLambda.GetElement(3),
                 vGradAy.GetElement(3) * vWA.GetElement(3) * vDeltaLambda.GetElement(3));
-            cells.Position[b3] += new Godot.Vector2(vGradBx.GetElement(3) * vWB.GetElement(3) * vDeltaLambda.GetElement(3),
+            cells.Position[b3] += new Godot.Vector2(
+                vGradBx.GetElement(3) * vWB.GetElement(3) * vDeltaLambda.GetElement(3),
                 vGradBy.GetElement(3) * vWB.GetElement(3) * vDeltaLambda.GetElement(3));
-            cells.Position[c3] += new Godot.Vector2(vGradCx.GetElement(3) * vWC.GetElement(3) * vDeltaLambda.GetElement(3),
+            cells.Position[c3] += new Godot.Vector2(
+                vGradCx.GetElement(3) * vWC.GetElement(3) * vDeltaLambda.GetElement(3),
                 vGradCy.GetElement(3) * vWC.GetElement(3) * vDeltaLambda.GetElement(3));
         }
 
@@ -478,10 +490,9 @@ public static class PhysicsSIMDKernels
     }
 
     /// <summary>
-    /// Ultra-Fast SoA 2D Shape Matching Kernel for a creature's ClusterDataStore:
-    /// - Zero rest CoM calculations (precalculated in ClusterDataStore).
-    /// - Trigonometric Hoisting: Calculates Sin/Cos ONCE per cluster (not per cell).
-    /// - Flat contiguous array iteration across all clusters.
+    /// Precision-Safe Ultra-Fast SoA 2D Shape Matching Kernel:
+    /// Uses relative positions (r = pos - comCurrent) to eliminate 32-bit floating point cancellation,
+    /// while keeping trigonometric hoisting and flat array traversal.
     /// </summary>
     public static void ApplyShapeMatchingSoA(
         ClusterDataStore clusters,
@@ -492,8 +503,7 @@ public static class PhysicsSIMDKernels
         int numClusters = clusters.Count;
         if (numClusters == 0 || shapeWeight <= 0.0001f) return;
 
-        // Substep-independent compliance factor
-        float effectiveAlpha = Mathf.Clamp(shapeWeight * subDelta * 60.0f, 0f, 1f);
+        float effectiveAlpha = MathF.Min(shapeWeight * subDelta * 60.0f, 1.0f);
 
         for (int c = 0; c < numClusters; c++)
         {
@@ -501,7 +511,7 @@ public static class PhysicsSIMDKernels
             int size = clusters.ClusterSize[c];
             int end = offset + size;
 
-            // 1. Calculate Current Center of Mass
+            // 1. Calculate Exact Current Center of Mass
             Vector2 comCurrent = Vector2.Zero;
             float totalMass = 0f;
 
@@ -516,7 +526,8 @@ public static class PhysicsSIMDKernels
             if (totalMass <= 0.0001f) continue;
             comCurrent /= totalMass;
 
-            // 2. Accumulate 2D Covariance Matrix A using precalculated LocalRestOffset
+            // 2. Accumulate Covariance Matrix using relative position r = pos - comCurrent
+            // (Prevents catastrophic 32-bit floating point cancellation in world coordinates!)
             float a00 = 0f, a01 = 0f, a10 = 0f, a11 = 0f;
 
             for (int i = offset; i < end; i++)
@@ -525,7 +536,7 @@ public static class PhysicsSIMDKernels
                 float m = cells.Mass[cellIdx];
 
                 Vector2 r = cells.Position[cellIdx] - comCurrent;
-                Vector2 q = clusters.LocalRestOffset[i]; // Precalculated rest offset!
+                Vector2 q = clusters.LocalRestOffset[i];
 
                 a00 += m * r.X * q.X;
                 a01 += m * r.X * q.Y;
@@ -533,14 +544,14 @@ public static class PhysicsSIMDKernels
                 a11 += m * r.Y * q.Y;
             }
 
-            // 3. Optimal 2D Rotation Angle
+            // 3. Optimal Rotation Angle
             float optimalAngle = MathF.Atan2(a10 - a01, a00 + a11);
 
-            // 4. TRIGONOMETRIC HOISTING: Calculate Sin & Cos ONCE per cluster!
+            // 4. Trigonometric Hoisting
             float cos = MathF.Cos(optimalAngle);
             float sin = MathF.Sin(optimalAngle);
 
-            // 5. Apply Position Corrections to Cells
+            // 5. Apply Position Corrections
             for (int i = offset; i < end; i++)
             {
                 int cellIdx = clusters.CellIndices[i];
@@ -548,11 +559,10 @@ public static class PhysicsSIMDKernels
 
                 Vector2 q = clusters.LocalRestOffset[i];
 
-                // Direct 2D Matrix Rotation: R(theta) * q
                 float rotX = q.X * cos - q.Y * sin;
                 float rotY = q.X * sin + q.Y * cos;
 
-                Vector2 goalPos = new Vector2(comCurrent.X + rotX, comCurrent.Y + rotY);
+                Vector2 goalPos = comCurrent + new Vector2(rotX, rotY);
                 Vector2 correction = (goalPos - cells.Position[cellIdx]) * effectiveAlpha;
 
                 cells.Position[cellIdx] += correction;

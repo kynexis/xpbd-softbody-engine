@@ -7,15 +7,11 @@ namespace SpaceSurvival.Core;
 public class ClusterDataStore
 {
     public int Capacity { get; private set; }
-    public int Count { get; private set; } // Total number of clusters in the world
+    public int Count { get; private set; }
 
-    // Flat 1D buffer of cell indices for all clusters concatenated together
     public int[] CellIndices;
-    
-    // Precalculated static local blueprint offsets (BlueprintPos - comRest)
     public Vector2[] LocalRestOffset;
 
-    // Per-cluster slice descriptors
     public int[] ClusterOffset;
     public int[] ClusterSize;
 
@@ -29,20 +25,13 @@ public class ClusterDataStore
         ClusterSize = new int[initialClusterCapacity];
     }
 
-    public void Clear()
-    {
-        Count = 0;
-    }
+    public void Clear() => Count = 0;
 
-    /// <summary>
-    /// Adds a new cluster to the store and precalculates its static blueprint rest offsets
-    /// </summary>
     public void AddCluster(IReadOnlyList<int> clusterCells, CellDataStore cells)
     {
         int numCells = clusterCells.Count;
         if (numCells <= 2) return;
 
-        // 1. Calculate static rest Center of Mass for this cluster
         Vector2 comRest = Vector2.Zero;
         float totalMass = 0f;
 
@@ -57,14 +46,9 @@ public class ClusterDataStore
         if (totalMass <= 0.0001f) return;
         comRest /= totalMass;
 
-        // 2. Reserve slice in flat 1D buffer
-        int currentCellOffset = 0;
-        if (Count > 0)
-        {
-            currentCellOffset = ClusterOffset[Count - 1] + ClusterSize[Count - 1];
-        }
-
+        int currentCellOffset = Count > 0 ? ClusterOffset[Count - 1] + ClusterSize[Count - 1] : 0;
         int requiredCellCapacity = currentCellOffset + numCells;
+
         if (requiredCellCapacity > CellIndices.Length)
         {
             int newCap = Math.Max(CellIndices.Length * 2, requiredCellCapacity);
@@ -80,7 +64,6 @@ public class ClusterDataStore
             Capacity = newCap;
         }
 
-        // 3. Store cluster metadata and precalculate (LocalBlueprintPosition - comRest)
         int clusterIdx = Count;
         ClusterOffset[clusterIdx] = currentCellOffset;
         ClusterSize[clusterIdx] = numCells;
@@ -91,16 +74,12 @@ public class ClusterDataStore
             int bufferIdx = currentCellOffset + i;
 
             CellIndices[bufferIdx] = cellIdx;
-            // Precalculate relative blueprint vector once! Never recalculated in physics loop!
             LocalRestOffset[bufferIdx] = cells.LocalBlueprintPosition[cellIdx] - comRest;
         }
 
         Count++;
     }
-    
-    /// <summary>
-    /// Removes all clusters containing cell indices not in validSet (e.g., destroyed/severed cells)
-    /// </summary>
+
     public void RemoveInvalidClusters(HashSet<int> validSet)
     {
         if (Count == 0) return;
@@ -145,9 +124,6 @@ public class ClusterDataStore
         Count = writeClusterIdx;
     }
 
-    /// <summary>
-    /// Updates cell index mappings after CellDataStore performs swap-pop removal
-    /// </summary>
     public void RemapCellIndex(int oldIndex, int newIndex)
     {
         if (Count == 0) return;

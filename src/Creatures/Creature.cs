@@ -289,14 +289,21 @@ public partial class Creature : Node2D
 
     public Vector2 GetCenterOfMass(CellDataStore cells)
     {
-        if (CellIndices.Count == 0) return Vector2.Zero;
-        Vector2 centerOfMass = Vector2.Zero;
-        for (int i = 0; i < CellIndices.Count; i++)
+        int count = CellIndices.Count;
+        if (count == 0) return Vector2.Zero;
+
+        Vector2 totalPos = Vector2.Zero;
+        float totalMass = 0f;
+
+        for (int i = 0; i < count; i++)
         {
-            centerOfMass += cells.Position[CellIndices[i]];
+            int idx = CellIndices[i];
+            float m = cells.Mass[idx];
+            totalPos += cells.Position[idx] * m;
+            totalMass += m;
         }
 
-        return centerOfMass / CellIndices.Count;
+        return totalMass > 0.0001f ? totalPos / totalMass : Vector2.Zero;
     }
 
     public void UpdateCellOrientations(CellDataStore cells)

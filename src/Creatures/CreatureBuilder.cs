@@ -116,12 +116,20 @@ public static class CreatureBuilder
 
         // --- Part 1C: Center Blueprint Positions ---
         Vector2 blueprintCenter = Vector2.Zero;
+        float totalBlueprintMass = 0f;
+
         for (int i = 0; i < creature.CellIndices.Count; i++)
         {
-            blueprintCenter += cells.LocalBlueprintPosition[creature.CellIndices[i]];
+            int idx = creature.CellIndices[i];
+            float m = cells.Mass[idx];
+            blueprintCenter += cells.LocalBlueprintPosition[idx] * m;
+            totalBlueprintMass += m;
         }
 
-        blueprintCenter /= creature.CellIndices.Count;
+        if (totalBlueprintMass > 0.0001f)
+        {
+            blueprintCenter /= totalBlueprintMass;
+        }
 
         for (int i = 0; i < creature.CellIndices.Count; i++)
         {
@@ -242,17 +250,23 @@ public static class CreatureBuilder
             cells.NeighborCount[cellA] = (byte)neighborCount;
         }
 
-        // --- Part 6: Build 1-Ring Hex Local Clusters for Segmented Shape Matching ---
+        // --- Part 6: Build Strided Hex Local Clusters ---
         creature.Clusters.Clear();
+        var clusteredCells = new HashSet<int>();
 
         foreach (CellData centerCellData in data.Values)
         {
-            int centerIdx = cellIndicesMap[centerCellData.HexPosition];
+            Vector2I hex = centerCellData.HexPosition;
+
+            // Stagger cluster centers
+            if (Math.Abs(hex.X + 2 * hex.Y) % 3 != 0) continue;
+
+            int centerIdx = cellIndicesMap[hex];
             var cluster = new List<int> { centerIdx };
 
             foreach (Vector2I dir in hexNeighborDirections)
             {
-                Vector2I neighborHex = centerCellData.HexPosition + dir;
+                Vector2I neighborHex = hex + dir;
                 if (cellIndicesMap.TryGetValue(neighborHex, out int neighborIdx))
                 {
                     cluster.Add(neighborIdx);
@@ -262,6 +276,29 @@ public static class CreatureBuilder
             if (cluster.Count >= 3)
             {
                 creature.Clusters.AddCluster(cluster, cells);
+                foreach (int idx in cluster) clusteredCells.Add(idx);
+            }
+        }
+
+        // Guarantee no orphaned cells (e.g. thin tail tips)
+        foreach (CellData cellData in data.Values)
+        {
+            int idx = cellIndicesMap[cellData.HexPosition];
+            if (!clusteredCells.Contains(idx))
+            {
+                // Add orphan cell to its nearest neighbor's cluster
+                var orphanCluster = new List<int> { idx };
+                foreach (Vector2I dir in hexNeighborDirections)
+                {
+                    if (cellIndicesMap.TryGetValue(cellData.HexPosition + dir, out int nIdx))
+                    {
+                        orphanCluster.Add(nIdx);
+                    }
+                }
+                if (orphanCluster.Count >= 2)
+                {
+                    creature.Clusters.AddCluster(orphanCluster, cells);
+                }
             }
         }
         // --- Part 7: Calculate Open-Side Curl Vectors ---
