@@ -812,11 +812,19 @@ public partial class Creature : Node2D
         // Remove dead cell from clusters
         Clusters.RemoveInvalidClusters(CellIndexSet);
 
-        for (int i = springs.Count - 1; i >= 0; i--)
+        for (int i = SpringIndices.Count - 1; i >= 0; i--)
         {
-            if (springs.CellAIndex[i] == cellIndex || springs.CellBIndex[i] == cellIndex)
+            int g = SpringIndices[i];
+            if (springs.CellAIndex[g] == cellIndex || springs.CellBIndex[g] == cellIndex)
             {
-                springs.RemoveSpringAtSwapPop(i);
+                int last = springs.Count - 1;
+                int lastEntryPos = SpringIndices.IndexOf(last);
+                springs.RemoveSpringAtSwapPop(g);
+                if (lastEntryPos != -1 && lastEntryPos != i)
+                {
+                    SpringIndices[lastEntryPos] = g;
+                }
+                SpringIndices.RemoveAt(i);
             }
         }
 
