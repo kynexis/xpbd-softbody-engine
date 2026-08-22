@@ -66,7 +66,7 @@ public partial class Creature : Node2D
     /// 0.05 = Soft & fluid | 0.15 = Firm & responsive | 0.40+ = Highly rigid
     /// </summary>
     [Export]
-    public float ShapeMatchingWeight { get; set; } = 0.50f;
+    public float ShapeMatchingWeight { get; set; } = 0.25f;
 
     [ExportGroup("Regrowth System")]
     [Export]

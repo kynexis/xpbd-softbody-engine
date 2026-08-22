@@ -265,7 +265,7 @@ public static class CreatureBuilder
                 creature.LocalClusters.Add(cluster);
             }
         }
-        // --- Part 7: Calculate Primordialis Open-Side Curl Vectors ---
+        // --- Part 7: Calculate Open-Side Curl Vectors ---
         creature.RecalculateLocalCurls(cells);
     }
     
