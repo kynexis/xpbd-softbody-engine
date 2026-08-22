@@ -1,78 +1,64 @@
-using Godot;
 using System;
-using System.Collections.Generic;
+using Godot;
 
 namespace SpaceSurvival.Core;
 
 public class SpatialGrid
 {
-    private readonly Dictionary<int, List<int>> grid = new();
-    private readonly List<List<int>> listPool = new();
-    private readonly int cellSize;
+    public int[] CellHead;
+    public int[] CellNext;
 
-    [ThreadStatic]
-    private static List<int>? threadLocalQueryCache;
+    public float CellSize { get; }
+    private readonly float invCellSize;
+    private readonly int tableMask;
 
-    public SpatialGrid(int size)
+    public SpatialGrid(float cellSize = 4.0f, int tableSize = 32768, int maxCells = 16384)
     {
-        cellSize = size;
+        CellSize = cellSize;
+        invCellSize = 1.0f / cellSize;
+
+        tableSize = Mathf.NearestPo2(tableSize);
+        tableMask = tableSize - 1;
+
+        CellHead = new int[tableSize];
+        CellNext = new int[maxCells];
+        Array.Fill(CellHead, -1);
     }
 
-    private int GetHash(int x, int y) => x * 92837111 ^ y * 689287499;
+    public void EnsureCapacity(int maxCells)
+    {
+        if (maxCells > CellNext.Length)
+        {
+            Array.Resize(ref CellNext, Math.Max(CellNext.Length * 2, maxCells));
+        }
+    }
+
+    /// <summary>
+    /// Fast Grid Coordinates using precomputed multiplication
+    /// </summary>
+    public (int gridX, int gridY) GetGridCoords(Vector2 position)
+    {
+        return ((int)MathF.Floor(position.X * invCellSize), (int)MathF.Floor(position.Y * invCellSize));
+    }
+
+    public int GetHash(int gridX, int gridY)
+    {
+        return ((gridX * 73856093) ^ (gridY * 19349663)) & tableMask;
+    }
 
     public void RegisterCell(int cellIndex, Vector2 position)
     {
-        int gridX = (int)(position.X / cellSize);
-        int gridY = (int)(position.Y / cellSize);
-        int key = GetHash(gridX, gridY);
+        EnsureCapacity(cellIndex + 1);
 
-        if (!grid.TryGetValue(key, out var cellList))
-        {
-            if (listPool.Count > 0)
-            {
-                int lastIdx = listPool.Count - 1;
-                cellList = listPool[lastIdx];
-                listPool.RemoveAt(lastIdx);
-                cellList.Clear();
-            }
-            else
-            {
-                cellList = new List<int>(16);
-            }
-            grid[key] = cellList;
-        }
-        cellList.Add(cellIndex);
-    }
+        var (gridX, gridY) = GetGridCoords(position);
+        int hash = GetHash(gridX, gridY);
 
-    public List<int> GetNearbyCells(Vector2 position)
-    {
-        threadLocalQueryCache ??= new List<int>(256);
-        threadLocalQueryCache.Clear();
-
-        int gridX = (int)(position.X / cellSize);
-        int gridY = (int)(position.Y / cellSize);
-
-        for (int x = gridX - 1; x <= gridX + 1; x++)
-        {
-            for (int y = gridY - 1; y <= gridY + 1; y++)
-            {
-                int key = GetHash(x, y);
-                if (grid.TryGetValue(key, out var cellList))
-                {
-                    threadLocalQueryCache.AddRange(cellList);
-                }
-            }
-        }
-        return threadLocalQueryCache;
+        CellNext[cellIndex] = CellHead[hash];
+        CellHead[hash] = cellIndex;
     }
 
     public void Clear()
     {
-        foreach (var pair in grid)
-        {
-            pair.Value.Clear();
-            listPool.Add(pair.Value);
-        }
-        grid.Clear();
+        Array.Fill(CellHead, -1);
     }
 }

@@ -118,6 +118,7 @@ public partial class Creature : Node2D
     private float unifiedAngle = 0f;
 
     private MultiMeshInstance2D multiMeshInstance;
+    private float[] _multimeshBuffer = Array.Empty<float>();
     private static Shader cellCircleShader;
 
     private bool _prevDebugSprings = false;
@@ -177,7 +178,8 @@ public partial class Creature : Node2D
             Name = "CellMultiMesh",
             Multimesh = multiMesh,
             Material = shaderMaterial,
-            ShowBehindParent = true
+            ShowBehindParent = true,
+            TopLevel = true
         };
 
         AddChild(multiMeshInstance);
@@ -738,48 +740,91 @@ public partial class Creature : Node2D
         var mm = multiMeshInstance.Multimesh;
 
         int totalCount = CellIndices.Count + SeveredCellIndices.Count;
+        if (totalCount == 0)
+        {
+            mm.InstanceCount = 0;
+            return;
+        }
+
         if (mm.InstanceCount != totalCount)
         {
             mm.InstanceCount = totalCount;
         }
 
-        // 1. Render Main Body Cells
+        // 12 floats per instance (Transform2D + Color)
+        int floatsPerInstance = 12;
+        int requiredBufferSize = totalCount * floatsPerInstance;
+
+        // Must be EXACT length for Godot's MultimeshSetBuffer check
+        if (_multimeshBuffer.Length != requiredBufferSize)
+        {
+            _multimeshBuffer = new float[requiredBufferSize];
+        }
+
+        // 1. Main Body Cells (Direct World Positions!)
         for (int i = 0; i < CellIndices.Count; i++)
         {
             int idx = CellIndices[i];
-            Color baseColor = CellProperties.Properties[cells.Type[idx]].DrawColor;
+            int offset = i * floatsPerInstance;
 
+            Vector2 worldPos = cells.Position[idx]; // Direct world position!
+            float diameter = cells.Radius[idx] * 2.0f;
+
+            Color baseColor = CellProperties.Properties[cells.Type[idx]].DrawColor;
             float health = cells.Health[idx];
-            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * health, baseColor.V * (0.3f + 0.7f * health),
-                baseColor.A);
+            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * health, baseColor.V * (0.3f + 0.7f * health), baseColor.A);
 
             float heatFactor = Mathf.Clamp((cells.Temperature[idx] - 40f) / 120f, 0f, 1f);
             Color heatGlowColor = new Color(1.0f, 0.3f, 0.05f);
             Color finalColor = healthColor.Lerp(heatGlowColor, heatFactor * 0.85f);
 
-            float diameter = cells.Radius[idx] * 2.0f;
-            // Convert world cell position to local node space so MultiMesh aligns perfectly
-            Vector2 localPos = ToLocal(cells.Position[idx]);
-            Transform2D xform = new Transform2D(0f, new Vector2(diameter, diameter), 0f, localPos);
+            // Transform2D row-major float layout: (x.x, y.x, pad, origin.x, x.y, y.y, pad, origin.y)
+            _multimeshBuffer[offset + 0] = diameter;   // x.x
+            _multimeshBuffer[offset + 1] = 0f;         // y.x
+            _multimeshBuffer[offset + 2] = 0f;         // pad
+            _multimeshBuffer[offset + 3] = worldPos.X; // origin.x
 
-            mm.SetInstanceTransform2D(i, xform);
-            mm.SetInstanceColor(i, finalColor);
+            _multimeshBuffer[offset + 4] = 0f;         // x.y
+            _multimeshBuffer[offset + 5] = diameter;   // y.y
+            _multimeshBuffer[offset + 6] = 0f;         // pad
+            _multimeshBuffer[offset + 7] = worldPos.Y; // origin.y
+
+            // Color (R, G, B, A)
+            _multimeshBuffer[offset + 8]  = finalColor.R;
+            _multimeshBuffer[offset + 9]  = finalColor.G;
+            _multimeshBuffer[offset + 10] = finalColor.B;
+            _multimeshBuffer[offset + 11] = finalColor.A;
         }
 
-        // 2. Render Severed Decaying Cells
+        // 2. Severed Decaying Cells (Direct World Positions!)
+        int mainCellCount = CellIndices.Count;
         for (int i = 0; i < SeveredCellIndices.Count; i++)
         {
             int idx = SeveredCellIndices[i];
+            int offset = (mainCellCount + i) * floatsPerInstance;
+
+            Vector2 worldPos = cells.Position[idx];
+            float diameter = cells.Radius[idx] * 2.0f;
             Color darkGrey = new Color(0.18f, 0.18f, 0.18f, cells.Health[idx]);
 
-            float diameter = cells.Radius[idx] * 2.0f;
-            Vector2 localPos = ToLocal(cells.Position[idx]);
-            Transform2D xform = new Transform2D(0f, new Vector2(diameter, diameter), 0f, localPos);
+            _multimeshBuffer[offset + 0] = diameter;
+            _multimeshBuffer[offset + 1] = 0f;
+            _multimeshBuffer[offset + 2] = 0f;
+            _multimeshBuffer[offset + 3] = worldPos.X;
 
-            int instanceIdx = CellIndices.Count + i;
-            mm.SetInstanceTransform2D(instanceIdx, xform);
-            mm.SetInstanceColor(instanceIdx, darkGrey);
+            _multimeshBuffer[offset + 4] = 0f;
+            _multimeshBuffer[offset + 5] = diameter;
+            _multimeshBuffer[offset + 6] = 0f;
+            _multimeshBuffer[offset + 7] = worldPos.Y;
+
+            _multimeshBuffer[offset + 8]  = darkGrey.R;
+            _multimeshBuffer[offset + 9]  = darkGrey.G;
+            _multimeshBuffer[offset + 10] = darkGrey.B;
+            _multimeshBuffer[offset + 11] = darkGrey.A;
         }
+
+        // 3. Send exact packed float buffer to GPU in 1 C++ interop call
+        RenderingServer.MultimeshSetBuffer(mm.GetRid(), _multimeshBuffer);
 
         if (DebugDrawCellOrientations || DebugDrawRadialSprings)
         {

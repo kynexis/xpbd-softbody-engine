@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
@@ -10,8 +11,8 @@ namespace SpaceSurvival.Creatures.Physics;
 public partial class CreaturePhysicsManager : Node
 {
     private readonly List<Creature> _creatures = new();
-    private readonly SpatialGrid _spatialGrid = new SpatialGrid(8);
-    private readonly List<int> _allSurfaceCellIndices = new(); 
+    private readonly SpatialGrid _spatialGrid = new SpatialGrid(4.0f, 32768, 16384);
+    private readonly List<int> _allSurfaceCellIndices = new();
 
     // Central Data Stores (Structure of Arrays)
     public CellDataStore Cells { get; } = new CellDataStore(16384);
@@ -193,40 +194,50 @@ public partial class CreaturePhysicsManager : Node
             Parallel.For(0, _allSurfaceCellIndices.Count, indexA =>
             {
                 int cellA = _allSurfaceCellIndices[indexA];
-                var nearbyIndices = _spatialGrid.GetNearbyCells(Cells.Position[cellA]);
+                Vector2 posA = Cells.Position[cellA];
+                int parentA = Cells.ParentCreatureId[cellA];
+                float radiusA = Cells.Radius[cellA];
+                float wA = Cells.InvMass[cellA];
 
-                for (int j = 0; j < nearbyIndices.Count; j++)
+                // Uses SpatialGrid's exact CellSize automatically!
+                var (gridX, gridY) = _spatialGrid.GetGridCoords(posA);
+
+                for (int dx = -1; dx <= 1; dx++)
                 {
-                    int cellB = nearbyIndices[j];
-
-                    if (cellA >= cellB || Cells.ParentCreatureId[cellA] == Cells.ParentCreatureId[cellB])
-                        continue;
-
-                    Vector2 axis = Cells.Position[cellA] - Cells.Position[cellB];
-                    float distanceSq = axis.LengthSquared();
-                    if (distanceSq < 0.0001f) continue;
-
-                    float minDistance = Cells.Radius[cellA] + Cells.Radius[cellB];
-                    float minDistanceSq = minDistance * minDistance;
-
-                    if (distanceSq < minDistanceSq)
+                    for (int dy = -1; dy <= 1; dy++)
                     {
-                        float distance = Mathf.Sqrt(distanceSq);
-                        Vector2 direction = axis / distance;
-                        float overlap = minDistance - distance;
+                        int hash = _spatialGrid.GetHash(gridX + dx, gridY + dy);
+                        int cellB = _spatialGrid.CellHead[hash];
 
-                        float wA = Cells.InvMass[cellA];
-                        float wB = Cells.InvMass[cellB];
-                        float wSum = wA + wB;
-
-                        if (wSum > 0f)
+                        while (cellB != -1)
                         {
-                            float collisionStiffness = 0.50f;
-                            Vector2 correctionA = direction * (overlap * collisionStiffness) * (wA / wSum);
-                            Vector2 correctionB = direction * (overlap * collisionStiffness) * (wB / wSum);
+                            if (cellA < cellB && parentA != Cells.ParentCreatureId[cellB])
+                            {
+                                Vector2 axis = posA - Cells.Position[cellB];
+                                float distSq = axis.LengthSquared();
+                                float minDist = radiusA + Cells.Radius[cellB];
 
-                            Cells.Position[cellA] += correctionA;
-                            Cells.Position[cellB] -= correctionB;
+                                if (distSq < minDist * minDist && distSq > 0.0001f)
+                                {
+                                    float dist = MathF.Sqrt(distSq);
+                                    Vector2 direction = axis / dist;
+                                    float overlap = minDist - dist;
+
+                                    float wB = Cells.InvMass[cellB];
+                                    float wSum = wA + wB;
+
+                                    if (wSum > 0f)
+                                    {
+                                        float collisionStiffness = 0.50f;
+                                        Vector2 correctionA = direction * (overlap * collisionStiffness) * (wA / wSum);
+                                        Vector2 correctionB = direction * (overlap * collisionStiffness) * (wB / wSum);
+
+                                        Cells.Position[cellA] += correctionA;
+                                        Cells.Position[cellB] -= correctionB;
+                                    }
+                                }
+                            }
+                            cellB = _spatialGrid.CellNext[cellB];
                         }
                     }
                 }
