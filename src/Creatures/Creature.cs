@@ -90,12 +90,12 @@ public partial class Creature : Node2D
 
     [Export] public bool DebugDrawRadialSprings { get; set; }
 
+    public ClusterDataStore Clusters { get; } = new ClusterDataStore();
+
     // --- SoA Index Containers ---
     public int CreatureId { get; set; }
     public List<int> CellIndices { get; } = new();
     public List<int> SeveredCellIndices { get; } = new();
-    
-    public List<List<int>> LocalClusters { get; } = new();
 
     // Cached 1st-ring neighbors per cell for O(N) local orientation computation
     public List<List<int>> CellNeighbors { get; } = new();
@@ -121,7 +121,7 @@ public partial class Creature : Node2D
 
     private bool _prevDebugSprings = false;
     private bool _prevDebugOrientations = false;
-    
+
     private float unifiedAngle = 0f;
     private float CurrentAngle => unifiedAngle - Mathf.Pi / 2f;
     private Vector2 ForwardDirection => Vector2.FromAngle(unifiedAngle - Mathf.Pi / 2f);
@@ -169,11 +169,11 @@ public partial class Creature : Node2D
             TransformFormat = MultiMesh.TransformFormatEnum.Transform2D,
             UseColors = true,
             Mesh = new QuadMesh { Size = new Vector2(1f, 1f) },
-        
+
             // DISABLES INCORRECT FRUSTUM CULLING!
             // Tells Godot this MultiMesh covers a large world region so it never vanishes off-screen.
             CustomAabb = new Aabb(new Vector3(-100000f, -100000f, -100000f), new Vector3(200000f, 200000f, 200000f)),
-        
+
             InstanceCount = 0
         };
 
@@ -188,7 +188,7 @@ public partial class Creature : Node2D
 
         AddChild(multiMeshInstance);
     }
-    
+
     public void RecalculateLocalCurls(CellDataStore cells)
     {
         int count = CellIndices.Count;
@@ -275,8 +275,8 @@ public partial class Creature : Node2D
         for (int i = 0; i < count; i++)
         {
             int cellIdx = CellIndices[i];
-            cells.LocalCurl[cellIdx] = rawCurls[i].LengthSquared() > 0.0001f 
-                ? rawCurls[i].Normalized() 
+            cells.LocalCurl[cellIdx] = rawCurls[i].LengthSquared() > 0.0001f
+                ? rawCurls[i].Normalized()
                 : Vector2.Zero;
         }
     }
@@ -375,7 +375,7 @@ public partial class Creature : Node2D
     {
         if (CellIndices.Count == 0) return;
 
-        float turnInput = CurrentTurnInput;   // -1.0 to +1.0
+        float turnInput = CurrentTurnInput; // -1.0 to +1.0
         float thrustInput = CurrentThrustInput; // 0.0 to 1.0
 
         // Length factor: longer creatures generate baseline forward propulsion while flexing/turning
@@ -716,27 +716,11 @@ public partial class Creature : Node2D
         var mainSet = new HashSet<int>(mainIsland);
 
         // Filter local clusters to keep only those fully inside the main body
-        for (int i = LocalClusters.Count - 1; i >= 0; i--)
-        {
-            var cluster = LocalClusters[i];
-            bool valid = true;
-            for (int j = 0; j < cluster.Count; j++)
-            {
-                if (!mainSet.Contains(cluster[j]))
-                {
-                    valid = false;
-                    break;
-                }
-            }
-
-            if (!valid)
-            {
-                LocalClusters.RemoveAt(i);
-            }
-        }
+        Clusters.RemoveInvalidClusters(mainSet);
 
         RecalculateSurfaceFlags(cells);
     }
+
 
     public void UpdateRenderInstances(CellDataStore cells)
     {
@@ -776,26 +760,27 @@ public partial class Creature : Node2D
 
             Color baseColor = CellProperties.Properties[cells.Type[idx]].DrawColor;
             float health = cells.Health[idx];
-            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * health, baseColor.V * (0.3f + 0.7f * health), baseColor.A);
+            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * health, baseColor.V * (0.3f + 0.7f * health),
+                baseColor.A);
 
             float heatFactor = Mathf.Clamp((cells.Temperature[idx] - 40f) / 120f, 0f, 1f);
             Color heatGlowColor = new Color(1.0f, 0.3f, 0.05f);
             Color finalColor = healthColor.Lerp(heatGlowColor, heatFactor * 0.85f);
 
             // Transform2D row-major float layout: (x.x, y.x, pad, origin.x, x.y, y.y, pad, origin.y)
-            _multimeshBuffer[offset + 0] = diameter;   // x.x
-            _multimeshBuffer[offset + 1] = 0f;         // y.x
-            _multimeshBuffer[offset + 2] = 0f;         // pad
+            _multimeshBuffer[offset + 0] = diameter; // x.x
+            _multimeshBuffer[offset + 1] = 0f; // y.x
+            _multimeshBuffer[offset + 2] = 0f; // pad
             _multimeshBuffer[offset + 3] = worldPos.X; // origin.x
 
-            _multimeshBuffer[offset + 4] = 0f;         // x.y
-            _multimeshBuffer[offset + 5] = diameter;   // y.y
-            _multimeshBuffer[offset + 6] = 0f;         // pad
+            _multimeshBuffer[offset + 4] = 0f; // x.y
+            _multimeshBuffer[offset + 5] = diameter; // y.y
+            _multimeshBuffer[offset + 6] = 0f; // pad
             _multimeshBuffer[offset + 7] = worldPos.Y; // origin.y
 
             // Color (R, G, B, A)
-            _multimeshBuffer[offset + 8]  = finalColor.R;
-            _multimeshBuffer[offset + 9]  = finalColor.G;
+            _multimeshBuffer[offset + 8] = finalColor.R;
+            _multimeshBuffer[offset + 9] = finalColor.G;
             _multimeshBuffer[offset + 10] = finalColor.B;
             _multimeshBuffer[offset + 11] = finalColor.A;
         }
@@ -821,8 +806,8 @@ public partial class Creature : Node2D
             _multimeshBuffer[offset + 6] = 0f;
             _multimeshBuffer[offset + 7] = worldPos.Y;
 
-            _multimeshBuffer[offset + 8]  = darkGrey.R;
-            _multimeshBuffer[offset + 9]  = darkGrey.G;
+            _multimeshBuffer[offset + 8] = darkGrey.R;
+            _multimeshBuffer[offset + 9] = darkGrey.G;
             _multimeshBuffer[offset + 10] = darkGrey.B;
             _multimeshBuffer[offset + 11] = darkGrey.A;
         }
@@ -842,16 +827,8 @@ public partial class Creature : Node2D
         CellIndices.Remove(cellIndex);
         CellIndexSet.Remove(cellIndex);
 
-        // Remove from local clusters
-        for (int i = LocalClusters.Count - 1; i >= 0; i--)
-        {
-            var cluster = LocalClusters[i];
-            cluster.Remove(cellIndex);
-            if (cluster.Count < 3)
-            {
-                LocalClusters.RemoveAt(i);
-            }
-        }
+        // Remove dead cell from clusters
+        Clusters.RemoveInvalidClusters(CellIndexSet);
 
         for (int i = springs.Count - 1; i >= 0; i--)
         {
@@ -910,15 +887,8 @@ public partial class Creature : Node2D
             CellIndexSet.Add(newIndex);
         }
 
-        for (int i = 0; i < LocalClusters.Count; i++)
-        {
-            var cluster = LocalClusters[i];
-            int cIdx = cluster.IndexOf(oldIndex);
-            if (cIdx != -1)
-            {
-                cluster[cIdx] = newIndex;
-            }
-        }
+        // Remap cluster indices
+        Clusters.RemapCellIndex(oldIndex, newIndex);
 
         for (int i = 0; i < AngularConstraints.Count; i++)
         {

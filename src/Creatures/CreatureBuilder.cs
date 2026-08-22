@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using SpaceSurvival.Core;
-using SpaceSurvival.Creatures.Physics;
 
 namespace SpaceSurvival.Creatures;
 
@@ -244,7 +243,7 @@ public static class CreatureBuilder
         }
 
         // --- Part 6: Build 1-Ring Hex Local Clusters for Segmented Shape Matching ---
-        creature.LocalClusters.Clear();
+        creature.Clusters.Clear();
 
         foreach (CellData centerCellData in data.Values)
         {
@@ -262,7 +261,7 @@ public static class CreatureBuilder
 
             if (cluster.Count >= 3)
             {
-                creature.LocalClusters.Add(cluster);
+                creature.Clusters.AddCluster(cluster, cells);
             }
         }
         // --- Part 7: Calculate Open-Side Curl Vectors ---

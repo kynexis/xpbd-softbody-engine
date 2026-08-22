@@ -3,73 +3,13 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Threading.Tasks;
+using Godot;
 using SpaceSurvival.Core;
 
 namespace SpaceSurvival.Creatures.Physics;
 
 public static class PhysicsSIMDKernels
 {
-    /// <summary>
-    /// Vectorized .NET 8 SIMD Integration:
-    /// Updates Velocity, Acceleration, PreviousPosition, and Position
-    /// 4 cells (8 floats) at a time using Vector256.
-    /// </summary>
-    public static void IntegrateAndPredictSIMD(CellDataStore cells, int count, float subDelta)
-    {
-        if (count == 0) return;
-
-        int totalFloats = count * 2;
-        int vectorSize = Vector256<float>.Count; // 8 floats (4 Vector2 cells)
-        int simdEnd = totalFloats - (totalFloats % vectorSize);
-
-        Span<float> pos = cells.Position.AsFloatSpan(count);
-        Span<float> prevPos = cells.PreviousPosition.AsFloatSpan(count);
-        Span<float> vel = cells.Velocity.AsFloatSpan(count);
-        Span<float> accel = cells.Acceleration.AsFloatSpan(count);
-
-        Vector256<float> vSubDelta = Vector256.Create(subDelta);
-        Vector256<float> vDamp = Vector256.Create(0.999f);
-        Vector256<float> vZero = Vector256<float>.Zero;
-
-        // --- SIMD HOT LOOP (Processes 8 floats / 4 cells per step) ---
-        for (int i = 0; i < simdEnd; i += vectorSize)
-        {
-            Vector256<float> vVel = Vector256.LoadUnsafe(ref vel[i]);
-            Vector256<float> vAccel = Vector256.LoadUnsafe(ref accel[i]);
-            Vector256<float> vPos = Vector256.LoadUnsafe(ref pos[i]);
-
-            // 1. Velocity += Acceleration * subDelta
-            vVel = Vector256.Add(vVel, Vector256.Multiply(vAccel, vSubDelta));
-
-            // 2. Acceleration = 0
-            vZero.StoreUnsafe(ref accel[i]);
-
-            // 3. Velocity *= 0.999f
-            vVel = Vector256.Multiply(vVel, vDamp);
-            vVel.StoreUnsafe(ref vel[i]);
-
-            // 4. PreviousPosition = Position
-            vPos.StoreUnsafe(ref prevPos[i]);
-
-            // 5. Position += Velocity * subDelta
-            vPos = Vector256.Add(vPos, Vector256.Multiply(vVel, vSubDelta));
-            vPos.StoreUnsafe(ref pos[i]);
-        }
-
-        // --- SCALAR TAIL LOOP (For remaining < 4 cells) ---
-        for (int i = simdEnd / 2; i < count; i++)
-        {
-            if (cells.Mass[i] <= 0f) continue;
-
-            cells.Velocity[i] += cells.Acceleration[i] * subDelta;
-            cells.Acceleration[i] = Godot.Vector2.Zero;
-            cells.Velocity[i] *= 0.999f;
-
-            cells.PreviousPosition[i] = cells.Position[i];
-            cells.Position[i] += cells.Velocity[i] * subDelta;
-        }
-    }
-
     /// <summary>
     /// Multi-Threaded SIMD Integration:
     /// Splits cells across CPU cores in parallel chunks, processing 8 floats (4 cells) per instruction.
@@ -181,124 +121,230 @@ public static class PhysicsSIMDKernels
     }
 
     /// <summary>
-/// Per-Creature 4-Lane SIMD XPBD Spring Solver:
-/// Solves a creature's radial springs 4 at a time using Vector128 SIMD instructions.
-/// Safe to run in parallel across creatures!
-/// </summary>
-public static void ApplyRadialSpringForcesSIMD(
-    List<int> springIndices, 
-    SpringDataStore springs, 
-    CellDataStore cells,
-    float globalStiffnessMult, 
-    float subDelta)
-{
-    int count = springIndices.Count;
-    if (count == 0) return;
-
-    float dt2 = subDelta * subDelta;
-    float globalStiffMult = MathF.Max(globalStiffnessMult, 0.0001f);
-    Vector128<float> vDt2 = Vector128.Create(dt2);
-
-    // --- IMPULSE CLAMPING THRESHOLDS ---
-    // Prevents physics explosions when cells are violently crushed or stretched
-    float maxImpulseVal = 500.0f; // Tweak this value if needed (e.g. 300 to 1000)
-    Vector128<float> vMaxImpulse = Vector128.Create(maxImpulseVal);
-    Vector128<float> vMinImpulse = Vector128.Create(-maxImpulseVal);
-
-    int simdEnd = count - (count % 4);
-
-    for (int i = 0; i < simdEnd; i += 4)
+    /// Per-Creature 4-Lane SIMD XPBD Spring Solver:
+    /// Solves a creature's radial springs 4 at a time using Vector128 SIMD instructions.
+    /// Safe to run in parallel across creatures!
+    /// </summary>
+    public static void ApplyRadialSpringForcesSIMD(
+        List<int> springIndices,
+        SpringDataStore springs,
+        CellDataStore cells,
+        float globalStiffnessMult,
+        float subDelta)
     {
-        int s0 = springIndices[i];
-        int s1 = springIndices[i + 1];
-        int s2 = springIndices[i + 2];
-        int s3 = springIndices[i + 3];
+        int count = springIndices.Count;
+        if (count == 0) return;
 
-        int a0 = springs.CellAIndex[s0], b0 = springs.CellBIndex[s0];
-        int a1 = springs.CellAIndex[s1], b1 = springs.CellBIndex[s1];
-        int a2 = springs.CellAIndex[s2], b2 = springs.CellBIndex[s2];
-        int a3 = springs.CellAIndex[s3], b3 = springs.CellBIndex[s3];
+        float dt2 = subDelta * subDelta;
+        float globalStiffMult = MathF.Max(globalStiffnessMult, 0.0001f);
+        Vector128<float> vDt2 = Vector128.Create(dt2);
 
-        Vector128<float> vA_x = Vector128.Create(cells.Position[a0].X, cells.Position[a1].X, cells.Position[a2].X, cells.Position[a3].X);
-        Vector128<float> vA_y = Vector128.Create(cells.Position[a0].Y, cells.Position[a1].Y, cells.Position[a2].Y, cells.Position[a3].Y);
-        Vector128<float> vB_x = Vector128.Create(cells.Position[b0].X, cells.Position[b1].X, cells.Position[b2].X, cells.Position[b3].X);
-        Vector128<float> vB_y = Vector128.Create(cells.Position[b0].Y, cells.Position[b1].Y, cells.Position[b2].Y, cells.Position[b3].Y);
+        // --- IMPULSE CLAMPING THRESHOLDS ---
+        // Prevents physics explosions when cells are violently crushed or stretched
+        float maxImpulseVal = 500.0f; // Tweak this value if needed (e.g. 300 to 1000)
+        Vector128<float> vMaxImpulse = Vector128.Create(maxImpulseVal);
+        Vector128<float> vMinImpulse = Vector128.Create(-maxImpulseVal);
 
-        Vector128<float> vAxisX = Vector128.Subtract(vA_x, vB_x);
-        Vector128<float> vAxisY = Vector128.Subtract(vA_y, vB_y);
+        int simdEnd = count - (count % 4);
 
-        Vector128<float> vLengthSq = Vector128.Add(Vector128.Multiply(vAxisX, vAxisX), Vector128.Multiply(vAxisY, vAxisY));
-        Vector128<float> vLength = Vector128.Sqrt(vLengthSq);
-        Vector128<float> vSafeLength = Vector128.Max(vLength, Vector128.Create(0.0001f));
+        for (int i = 0; i < simdEnd; i += 4)
+        {
+            int s0 = springIndices[i];
+            int s1 = springIndices[i + 1];
+            int s2 = springIndices[i + 2];
+            int s3 = springIndices[i + 3];
 
-        Vector128<float> vRestLen = Vector128.Create(springs.RestingLength[s0], springs.RestingLength[s1], springs.RestingLength[s2], springs.RestingLength[s3]);
-        Vector128<float> vBaseStiff = Vector128.Create(springs.BaseStiffness[s0], springs.BaseStiffness[s1], springs.BaseStiffness[s2], springs.BaseStiffness[s3]);
-        Vector128<float> vMaturity = Vector128.Create(springs.Maturity[s0], springs.Maturity[s1], springs.Maturity[s2], springs.Maturity[s3]);
+            int a0 = springs.CellAIndex[s0], b0 = springs.CellBIndex[s0];
+            int a1 = springs.CellAIndex[s1], b1 = springs.CellBIndex[s1];
+            int a2 = springs.CellAIndex[s2], b2 = springs.CellBIndex[s2];
+            int a3 = springs.CellAIndex[s3], b3 = springs.CellBIndex[s3];
 
-        Vector128<float> vWA = Vector128.Create(cells.InvMass[a0], cells.InvMass[a1], cells.InvMass[a2], cells.InvMass[a3]);
-        Vector128<float> vWB = Vector128.Create(cells.InvMass[b0], cells.InvMass[b1], cells.InvMass[b2], cells.InvMass[b3]);
-        Vector128<float> vWSum = Vector128.Add(vWA, vWB);
+            Vector128<float> vA_x = Vector128.Create(cells.Position[a0].X, cells.Position[a1].X, cells.Position[a2].X,
+                cells.Position[a3].X);
+            Vector128<float> vA_y = Vector128.Create(cells.Position[a0].Y, cells.Position[a1].Y, cells.Position[a2].Y,
+                cells.Position[a3].Y);
+            Vector128<float> vB_x = Vector128.Create(cells.Position[b0].X, cells.Position[b1].X, cells.Position[b2].X,
+                cells.Position[b3].X);
+            Vector128<float> vB_y = Vector128.Create(cells.Position[b0].Y, cells.Position[b1].Y, cells.Position[b2].Y,
+                cells.Position[b3].Y);
 
-        Vector128<float> vConstraintC = Vector128.Subtract(vLength, vRestLen);
+            Vector128<float> vAxisX = Vector128.Subtract(vA_x, vB_x);
+            Vector128<float> vAxisY = Vector128.Subtract(vA_y, vB_y);
 
-        Vector128<float> vEffStiff = Vector128.Max(Vector128.Multiply(Vector128.Multiply(vBaseStiff, vMaturity), Vector128.Create(globalStiffMult)), Vector128.Create(0.0001f));
-        Vector128<float> vCompliance = Vector128.Divide(Vector128.Create(1.0f), vEffStiff);
-        Vector128<float> vAlphaTilde = Vector128.Divide(vCompliance, vDt2);
+            Vector128<float> vLengthSq =
+                Vector128.Add(Vector128.Multiply(vAxisX, vAxisX), Vector128.Multiply(vAxisY, vAxisY));
+            Vector128<float> vLength = Vector128.Sqrt(vLengthSq);
+            Vector128<float> vSafeLength = Vector128.Max(vLength, Vector128.Create(0.0001f));
 
-        // Compute XPBD Delta Lambda
-        Vector128<float> vDeltaLambda = Vector128.Divide(Vector128.Negate(vConstraintC), Vector128.Add(vWSum, vAlphaTilde));
+            Vector128<float> vRestLen = Vector128.Create(springs.RestingLength[s0], springs.RestingLength[s1],
+                springs.RestingLength[s2], springs.RestingLength[s3]);
+            Vector128<float> vBaseStiff = Vector128.Create(springs.BaseStiffness[s0], springs.BaseStiffness[s1],
+                springs.BaseStiffness[s2], springs.BaseStiffness[s3]);
+            Vector128<float> vMaturity = Vector128.Create(springs.Maturity[s0], springs.Maturity[s1],
+                springs.Maturity[s2], springs.Maturity[s3]);
 
-        // --- SIMD IMPULSE CLAMP ---
-        vDeltaLambda = Vector128.Min(Vector128.Max(vDeltaLambda, vMinImpulse), vMaxImpulse);
+            Vector128<float> vWA = Vector128.Create(cells.InvMass[a0], cells.InvMass[a1], cells.InvMass[a2],
+                cells.InvMass[a3]);
+            Vector128<float> vWB = Vector128.Create(cells.InvMass[b0], cells.InvMass[b1], cells.InvMass[b2],
+                cells.InvMass[b3]);
+            Vector128<float> vWSum = Vector128.Add(vWA, vWB);
 
-        Vector128<float> vImpulseX = Vector128.Multiply(Vector128.Divide(vAxisX, vSafeLength), vDeltaLambda);
-        Vector128<float> vImpulseY = Vector128.Multiply(Vector128.Divide(vAxisY, vSafeLength), vDeltaLambda);
+            Vector128<float> vConstraintC = Vector128.Subtract(vLength, vRestLen);
 
-        cells.Position[a0] += new Godot.Vector2(vImpulseX.GetElement(0) * vWA.GetElement(0), vImpulseY.GetElement(0) * vWA.GetElement(0));
-        cells.Position[b0] -= new Godot.Vector2(vImpulseX.GetElement(0) * vWB.GetElement(0), vImpulseY.GetElement(0) * vWB.GetElement(0));
+            Vector128<float> vEffStiff =
+                Vector128.Max(
+                    Vector128.Multiply(Vector128.Multiply(vBaseStiff, vMaturity), Vector128.Create(globalStiffMult)),
+                    Vector128.Create(0.0001f));
+            Vector128<float> vCompliance = Vector128.Divide(Vector128.Create(1.0f), vEffStiff);
+            Vector128<float> vAlphaTilde = Vector128.Divide(vCompliance, vDt2);
 
-        cells.Position[a1] += new Godot.Vector2(vImpulseX.GetElement(1) * vWA.GetElement(1), vImpulseY.GetElement(1) * vWA.GetElement(1));
-        cells.Position[b1] -= new Godot.Vector2(vImpulseX.GetElement(1) * vWB.GetElement(1), vImpulseY.GetElement(1) * vWB.GetElement(1));
+            // Compute XPBD Delta Lambda
+            Vector128<float> vDeltaLambda =
+                Vector128.Divide(Vector128.Negate(vConstraintC), Vector128.Add(vWSum, vAlphaTilde));
 
-        cells.Position[a2] += new Godot.Vector2(vImpulseX.GetElement(2) * vWA.GetElement(2), vImpulseY.GetElement(2) * vWA.GetElement(2));
-        cells.Position[b2] -= new Godot.Vector2(vImpulseX.GetElement(2) * vWB.GetElement(2), vImpulseY.GetElement(2) * vWB.GetElement(2));
+            // --- SIMD IMPULSE CLAMP ---
+            vDeltaLambda = Vector128.Min(Vector128.Max(vDeltaLambda, vMinImpulse), vMaxImpulse);
 
-        cells.Position[a3] += new Godot.Vector2(vImpulseX.GetElement(3) * vWA.GetElement(3), vImpulseY.GetElement(3) * vWA.GetElement(3));
-        cells.Position[b3] -= new Godot.Vector2(vImpulseX.GetElement(3) * vWB.GetElement(3), vImpulseY.GetElement(3) * vWB.GetElement(3));
+            Vector128<float> vImpulseX = Vector128.Multiply(Vector128.Divide(vAxisX, vSafeLength), vDeltaLambda);
+            Vector128<float> vImpulseY = Vector128.Multiply(Vector128.Divide(vAxisY, vSafeLength), vDeltaLambda);
+
+            cells.Position[a0] += new Godot.Vector2(vImpulseX.GetElement(0) * vWA.GetElement(0),
+                vImpulseY.GetElement(0) * vWA.GetElement(0));
+            cells.Position[b0] -= new Godot.Vector2(vImpulseX.GetElement(0) * vWB.GetElement(0),
+                vImpulseY.GetElement(0) * vWB.GetElement(0));
+
+            cells.Position[a1] += new Godot.Vector2(vImpulseX.GetElement(1) * vWA.GetElement(1),
+                vImpulseY.GetElement(1) * vWA.GetElement(1));
+            cells.Position[b1] -= new Godot.Vector2(vImpulseX.GetElement(1) * vWB.GetElement(1),
+                vImpulseY.GetElement(1) * vWB.GetElement(1));
+
+            cells.Position[a2] += new Godot.Vector2(vImpulseX.GetElement(2) * vWA.GetElement(2),
+                vImpulseY.GetElement(2) * vWA.GetElement(2));
+            cells.Position[b2] -= new Godot.Vector2(vImpulseX.GetElement(2) * vWB.GetElement(2),
+                vImpulseY.GetElement(2) * vWB.GetElement(2));
+
+            cells.Position[a3] += new Godot.Vector2(vImpulseX.GetElement(3) * vWA.GetElement(3),
+                vImpulseY.GetElement(3) * vWA.GetElement(3));
+            cells.Position[b3] -= new Godot.Vector2(vImpulseX.GetElement(3) * vWB.GetElement(3),
+                vImpulseY.GetElement(3) * vWB.GetElement(3));
+        }
+
+        // Scalar Tail Loop
+        for (int i = simdEnd; i < count; i++)
+        {
+            int springIdx = springIndices[i];
+            int a = springs.CellAIndex[springIdx];
+            int b = springs.CellBIndex[springIdx];
+
+            Godot.Vector2 axis = cells.Position[a] - cells.Position[b];
+            float currentLength = axis.Length();
+            if (currentLength < 0.0001f) continue;
+
+            float restingLength = springs.RestingLength[springIdx];
+            float constraintC = currentLength - restingLength;
+            Godot.Vector2 n = axis / currentLength;
+
+            float wA = cells.InvMass[a];
+            float wB = cells.InvMass[b];
+            float wSum = wA + wB;
+            if (wSum <= 0f) continue;
+
+            float effectiveStiffness =
+                MathF.Max(springs.BaseStiffness[springIdx] * globalStiffMult * springs.Maturity[springIdx], 0.0001f);
+            float compliance = 1.0f / effectiveStiffness;
+            float alphaTilde = compliance / dt2;
+
+            float deltaLambda = (-constraintC) / (wSum + alphaTilde);
+
+            deltaLambda = Math.Clamp(deltaLambda, -maxImpulseVal, maxImpulseVal);
+
+            Godot.Vector2 impulse = n * deltaLambda;
+
+            cells.Position[a] += impulse * wA;
+            cells.Position[b] -= impulse * wB;
+        }
     }
 
-    // Scalar Tail Loop
-    for (int i = simdEnd; i < count; i++)
+    /// <summary>
+    /// Ultra-Fast SoA 2D Shape Matching Kernel for a creature's ClusterDataStore:
+    /// - Zero rest CoM calculations (precalculated in ClusterDataStore).
+    /// - Trigonometric Hoisting: Calculates Sin/Cos ONCE per cluster (not per cell).
+    /// - Flat contiguous array iteration across all clusters.
+    /// </summary>
+    public static void ApplyShapeMatchingSoA(
+        ClusterDataStore clusters,
+        CellDataStore cells,
+        float shapeWeight,
+        float subDelta)
     {
-        int springIdx = springIndices[i];
-        int a = springs.CellAIndex[springIdx];
-        int b = springs.CellBIndex[springIdx];
+        int numClusters = clusters.Count;
+        if (numClusters == 0 || shapeWeight <= 0.0001f) return;
 
-        Godot.Vector2 axis = cells.Position[a] - cells.Position[b];
-        float currentLength = axis.Length();
-        if (currentLength < 0.0001f) continue;
+        // Substep-independent compliance factor
+        float effectiveAlpha = Mathf.Clamp(shapeWeight * subDelta * 60.0f, 0f, 1f);
 
-        float restingLength = springs.RestingLength[springIdx];
-        float constraintC = currentLength - restingLength;
-        Godot.Vector2 n = axis / currentLength;
+        for (int c = 0; c < numClusters; c++)
+        {
+            int offset = clusters.ClusterOffset[c];
+            int size = clusters.ClusterSize[c];
+            int end = offset + size;
 
-        float wA = cells.InvMass[a];
-        float wB = cells.InvMass[b];
-        float wSum = wA + wB;
-        if (wSum <= 0f) continue;
+            // 1. Calculate Current Center of Mass
+            Vector2 comCurrent = Vector2.Zero;
+            float totalMass = 0f;
 
-        float effectiveStiffness = MathF.Max(springs.BaseStiffness[springIdx] * globalStiffMult * springs.Maturity[springIdx], 0.0001f);
-        float compliance = 1.0f / effectiveStiffness;
-        float alphaTilde = compliance / dt2;
+            for (int i = offset; i < end; i++)
+            {
+                int cellIdx = clusters.CellIndices[i];
+                float m = cells.Mass[cellIdx];
+                comCurrent += cells.Position[cellIdx] * m;
+                totalMass += m;
+            }
 
-        float deltaLambda = (-constraintC) / (wSum + alphaTilde);
-        
-        deltaLambda = Math.Clamp(deltaLambda, -maxImpulseVal, maxImpulseVal);
+            if (totalMass <= 0.0001f) continue;
+            comCurrent /= totalMass;
 
-        Godot.Vector2 impulse = n * deltaLambda;
+            // 2. Accumulate 2D Covariance Matrix A using precalculated LocalRestOffset
+            float a00 = 0f, a01 = 0f, a10 = 0f, a11 = 0f;
 
-        cells.Position[a] += impulse * wA;
-        cells.Position[b] -= impulse * wB;
+            for (int i = offset; i < end; i++)
+            {
+                int cellIdx = clusters.CellIndices[i];
+                float m = cells.Mass[cellIdx];
+
+                Vector2 r = cells.Position[cellIdx] - comCurrent;
+                Vector2 q = clusters.LocalRestOffset[i]; // Precalculated rest offset!
+
+                a00 += m * r.X * q.X;
+                a01 += m * r.X * q.Y;
+                a10 += m * r.Y * q.X;
+                a11 += m * r.Y * q.Y;
+            }
+
+            // 3. Optimal 2D Rotation Angle
+            float optimalAngle = MathF.Atan2(a10 - a01, a00 + a11);
+
+            // 4. TRIGONOMETRIC HOISTING: Calculate Sin & Cos ONCE per cluster!
+            float cos = MathF.Cos(optimalAngle);
+            float sin = MathF.Sin(optimalAngle);
+
+            // 5. Apply Position Corrections to Cells
+            for (int i = offset; i < end; i++)
+            {
+                int cellIdx = clusters.CellIndices[i];
+                if (cells.InvMass[cellIdx] <= 0f) continue;
+
+                Vector2 q = clusters.LocalRestOffset[i];
+
+                // Direct 2D Matrix Rotation: R(theta) * q
+                float rotX = q.X * cos - q.Y * sin;
+                float rotY = q.X * sin + q.Y * cos;
+
+                Vector2 goalPos = new Vector2(comCurrent.X + rotX, comCurrent.Y + rotY);
+                Vector2 correction = (goalPos - cells.Position[cellIdx]) * effectiveAlpha;
+
+                cells.Position[cellIdx] += correction;
+            }
+        }
     }
-}
 }

@@ -174,17 +174,14 @@ public partial class CreaturePhysicsManager : Node
                     creature.GlobalUnbendMultiplier, 
                     subDelta);
 
-                // 3. 2D PBD Shape Matching
+                // 3. Ultra-Fast SoA 2D Shape Matching (Trig Hoisting + Precalculated Rest Offsets)
                 if (creature.EnableShapeMatching)
                 {
-                    for (int cl = 0; cl < creature.LocalClusters.Count; cl++)
-                    {
-                        _forceManager.ApplyShapeMatching(
-                            creature.LocalClusters[cl], 
-                            Cells, 
-                            creature.ShapeMatchingWeight, 
-                            subDelta);
-                    }
+                    PhysicsSIMDKernels.ApplyShapeMatchingSoA(
+                        creature.Clusters, 
+                        Cells, 
+                        creature.ShapeMatchingWeight, 
+                        subDelta);
                 }
             });
             _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
