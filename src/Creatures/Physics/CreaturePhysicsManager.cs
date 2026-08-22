@@ -153,7 +153,7 @@ public partial class CreaturePhysicsManager : Node
             PhysicsSIMDKernels.IntegrateAndPredictParallelSIMD(Cells, totalCellCount, subDelta);
             _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2b. XPBD Internal Springs & Constraints (MULTI-THREADED + SIMD!)
+            // 2b. XPBD Internal Springs & Constraints (MULTI-THREADED + SIMD)
             _profStopwatch.Restart();
             Parallel.For(0, _creatures.Count, c =>
             {

@@ -112,10 +112,8 @@ public partial class Creature : Node2D
 
     public Team Team { get; set; } = Team.Neutral;
 
-    public float CurrentThrustInput { get; private set; }
-    public float CurrentTurnInput { get; private set; }
-
-    private float unifiedAngle = 0f;
+    private float CurrentThrustInput { get; set; }
+    private float CurrentTurnInput { get; set; }
 
     private MultiMeshInstance2D multiMeshInstance;
     private float[] _multimeshBuffer = Array.Empty<float>();
@@ -123,11 +121,12 @@ public partial class Creature : Node2D
 
     private bool _prevDebugSprings = false;
     private bool _prevDebugOrientations = false;
+    
+    private float unifiedAngle = 0f;
+    private float CurrentAngle => unifiedAngle - Mathf.Pi / 2f;
+    private Vector2 ForwardDirection => Vector2.FromAngle(unifiedAngle - Mathf.Pi / 2f);
 
     #endregion
-
-    public float CurrentAngle => unifiedAngle - Mathf.Pi / 2f;
-    public Vector2 ForwardDirection => Vector2.FromAngle(unifiedAngle - Mathf.Pi / 2f);
 
     public override void _Ready()
     {
@@ -141,26 +140,26 @@ public partial class Creature : Node2D
         cellCircleShader ??= new Shader
         {
             Code = @"
-        shader_type canvas_item;
+    shader_type canvas_item;
 
-        void fragment() {
-            vec2 center = vec2(0.5, 0.5);
-            float dist = distance(UV, center);
-            
-            float alpha = 1.0 - smoothstep(0.48, 0.50, dist);
-            if (alpha <= 0.0) discard;
+    void fragment() {
+        vec2 center = vec2(0.5, 0.5);
+        float dist = distance(UV, center);
+        
+        float alpha = 1.0 - smoothstep(0.48, 0.50, dist);
+        if (alpha <= 0.0) discard;
 
-            vec2 highlightCenter = center + vec2(-0.12, -0.12);
-            float highlightDist = distance(UV, highlightCenter);
-            float highlightMask = 1.0 - smoothstep(0.12, 0.15, highlightDist);
+        vec2 highlightCenter = center + vec2(-0.12, -0.12);
+        float highlightDist = distance(UV, highlightCenter);
+        float highlightMask = 1.0 - smoothstep(0.12, 0.15, highlightDist);
 
-            vec4 baseCol = COLOR;
-            vec3 highlightRGB = vec3(1.0, 1.0, 1.0);
-            
-            vec3 finalRGB = mix(baseCol.rgb, highlightRGB, highlightMask * 0.4);
-            COLOR = vec4(finalRGB, baseCol.a * alpha);
-        }
-        "
+        vec4 baseCol = COLOR;
+        vec3 highlightRGB = vec3(1.0, 1.0, 1.0);
+        
+        vec3 finalRGB = mix(baseCol.rgb, highlightRGB, highlightMask * 0.4);
+        COLOR = vec4(finalRGB, baseCol.a * alpha);
+    }
+    "
         };
 
         var shaderMaterial = new ShaderMaterial { Shader = cellCircleShader };
@@ -170,6 +169,11 @@ public partial class Creature : Node2D
             TransformFormat = MultiMesh.TransformFormatEnum.Transform2D,
             UseColors = true,
             Mesh = new QuadMesh { Size = new Vector2(1f, 1f) },
+        
+            // DISABLES INCORRECT FRUSTUM CULLING!
+            // Tells Godot this MultiMesh covers a large world region so it never vanishes off-screen.
+            CustomAabb = new Aabb(new Vector3(-100000f, -100000f, -100000f), new Vector3(200000f, 200000f, 200000f)),
+        
             InstanceCount = 0
         };
 
