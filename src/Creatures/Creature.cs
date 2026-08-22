@@ -79,8 +79,6 @@ public partial class Creature : Node2D
     public List<int> CellIndices { get; } = new();
     public List<int> SeveredCellIndices { get; } = new();
 
-    // Cached 1st-ring neighbors per cell for O(N) local orientation computation
-    public List<List<int>> CellNeighbors { get; } = new();
     public HashSet<int> CellIndexSet { get; } = new();
     public List<int> SpringIndices { get; } = new();
     public List<int> ConstraintIndices { get; } = new();
@@ -233,17 +231,16 @@ public partial class Creature : Node2D
                 Vector2 sum = rawCurls[i];
                 float weight = 1.0f;
 
-                if (i < CellNeighbors.Count)
+                int cellIdx = CellIndices[i];
+                int neighborBase = cellIdx * 6;
+                int neighborCount = cells.NeighborCount[cellIdx];
+                for (int n = 0; n < neighborCount; n++)
                 {
-                    var neighbors = CellNeighbors[i];
-                    for (int n = 0; n < neighbors.Count; n++)
+                    int neighborCellIdx = cells.Neighbors[neighborBase + n];
+                    if (cellIndexToLocalMap.TryGetValue(neighborCellIdx, out int neighborLocalIdx))
                     {
-                        int neighborCellIdx = neighbors[n];
-                        if (cellIndexToLocalMap.TryGetValue(neighborCellIdx, out int neighborLocalIdx))
-                        {
-                            sum += rawCurls[neighborLocalIdx];
-                            weight += 1.0f;
-                        }
+                        sum += rawCurls[neighborLocalIdx];
+                        weight += 1.0f;
                     }
                 }
 
@@ -313,15 +310,15 @@ public partial class Creature : Node2D
             Vector2 posA = cells.Position[idx];
             Vector2 bpA = cells.LocalBlueprintPosition[idx];
 
-            if (i >= CellNeighbors.Count) continue;
-            var neighbors = CellNeighbors[i];
+            int neighborBase = idx * 6;
+            int neighborCount = cells.NeighborCount[idx];
 
             float sCross = 0f;
             float sDot = 0f;
 
-            for (int n = 0; n < neighbors.Count; n++)
+            for (int n = 0; n < neighborCount; n++)
             {
-                int nIdx = neighbors[n];
+                int nIdx = cells.Neighbors[neighborBase + n];
                 Vector2 p = cells.LocalBlueprintPosition[nIdx] - bpA;
                 Vector2 r = cells.Position[nIdx] - posA;
 
@@ -329,7 +326,7 @@ public partial class Creature : Node2D
                 sDot += p.X * r.X + p.Y * r.Y;
             }
 
-            if (neighbors.Count > 0 && (Mathf.Abs(sCross) > 0.0001f || Mathf.Abs(sDot) > 0.0001f))
+            if (neighborCount > 0 && (Mathf.Abs(sCross) > 0.0001f || Mathf.Abs(sDot) > 0.0001f))
             {
                 float localAngle = Mathf.Atan2(sCross, sDot);
                 cells.Orientation[idx] = Vector2.FromAngle(localAngle - Mathf.Pi / 2f);
@@ -850,6 +847,7 @@ public partial class Creature : Node2D
 
         if (cellIndex != lastMovedIndex && lastMovedIndex > 0)
         {
+            cells.RemapCellIndex(lastMovedIndex, cellIndex);
             springs.RemapCellIndex(lastMovedIndex, cellIndex);
 
             int movedCellOwnerId = cells.ParentCreatureId[cellIndex];

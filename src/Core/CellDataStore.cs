@@ -41,6 +41,10 @@ public class CellDataStore
     public Vector2[] LocalBlueprintPosition;
     public Vector2[] LocalCurl;
 
+    // --- NEIGHBOR CACHE (1st-ring hex neighbors, global cell indices) ---
+    public byte[] NeighborCount;
+    public int[] Neighbors;          // Cell i: Neighbors[i*6 .. i*6 + NeighborCount[i]]
+
     public CellDataStore(int initialCapacity = 8192)
     {
         Capacity = initialCapacity;
@@ -78,6 +82,9 @@ public class CellDataStore
         Type = new CellType[capacity];
         LocalBlueprintPosition = new Vector2[capacity];
         LocalCurl = new Vector2[capacity];
+
+        NeighborCount = new byte[capacity];
+        Neighbors = new int[capacity * 6];
     }
 
     public void EnsureCapacity(int requiredCount)
@@ -115,6 +122,9 @@ public class CellDataStore
         Array.Resize(ref Type, newCapacity);
         Array.Resize(ref LocalBlueprintPosition, newCapacity);
         Array.Resize(ref LocalCurl, newCapacity);
+
+        Array.Resize(ref NeighborCount, newCapacity);
+        Array.Resize(ref Neighbors, newCapacity * 6);
 
         Capacity = newCapacity;
     }
@@ -155,8 +165,26 @@ public class CellDataStore
         LocalBlueprintPosition[idx] = localBpPos;
         LocalCurl[idx] = Vector2.Zero;
 
+        NeighborCount[idx] = 0;
+
         Count++;
         return idx;
+    }
+
+    public void RemapCellIndex(int oldIndex, int newIndex)
+    {
+        for (int i = 0; i < Count; i++)
+        {
+            int baseOffset = i * 6;
+            int neighborCount = NeighborCount[i];
+            for (int n = 0; n < neighborCount; n++)
+            {
+                if (Neighbors[baseOffset + n] == oldIndex)
+                {
+                    Neighbors[baseOffset + n] = newIndex;
+                }
+            }
+        }
     }
 
     public int RemoveAtSwapPop(int indexToRemove)
@@ -190,6 +218,14 @@ public class CellDataStore
             Type[indexToRemove] = Type[lastIndex];
             LocalBlueprintPosition[indexToRemove] = LocalBlueprintPosition[lastIndex];
             LocalCurl[indexToRemove] = LocalCurl[lastIndex];
+
+            NeighborCount[indexToRemove] = NeighborCount[lastIndex];
+            int removeNeighborBase = indexToRemove * 6;
+            int lastNeighborBase = lastIndex * 6;
+            for (int n = 0; n < 6; n++)
+            {
+                Neighbors[removeNeighborBase + n] = Neighbors[lastNeighborBase + n];
+            }
         }
 
         Count--;

@@ -223,24 +223,23 @@ public static class CreatureBuilder
         }
         
         // --- Part 5: Cache 1st-Ring Hex Neighbors for O(N) Local Orientation Passes ---
-        creature.CellNeighbors.Clear();
-
         for (int i = 0; i < creature.CellIndices.Count; i++)
         {
             int cellA = creature.CellIndices[i];
             Vector2I posA = cells.HexPosition[cellA];
-            var neighbors = new List<int>();
+            int neighborBase = cellA * 6;
+            int neighborCount = 0;
 
             foreach (Vector2I dir in hexNeighborDirections)
             {
                 Vector2I posB = posA + dir;
                 if (cellIndicesMap.TryGetValue(posB, out int cellB))
                 {
-                    neighbors.Add(cellB);
+                    cells.Neighbors[neighborBase + neighborCount++] = cellB;
                 }
             }
 
-            creature.CellNeighbors.Add(neighbors);
+            cells.NeighborCount[cellA] = (byte)neighborCount;
         }
 
         // --- Part 6: Build 1-Ring Hex Local Clusters for Segmented Shape Matching ---
@@ -269,101 +268,6 @@ public static class CreatureBuilder
         creature.RecalculateLocalCurls(cells);
     }
     
-    public static void CalculateAndStoreBlueprintCurls(
-    IReadOnlyList<int> cellIndices, 
-    IReadOnlyList<List<int>> cellNeighbors, 
-    CellDataStore cells)
-{
-    int count = cellIndices.Count;
-    if (count == 0) return;
-
-    var existingHexes = new HashSet<Vector2I>();
-    var cellIndexToLocalMap = new Dictionary<int, int>();
-
-    for (int i = 0; i < count; i++)
-    {
-        int idx = cellIndices[i];
-        existingHexes.Add(cells.HexPosition[idx]);
-        cellIndexToLocalMap[idx] = i;
-    }
-
-    Vector2I[] hexNeighborDirections =
-    {
-        new(1, 0), new(-1, 0),
-        new(0, 1), new(0, -1),
-        new(1, -1), new(-1, 1)
-    };
-
-    var rawCurls = new Vector2[count];
-
-    // 1. Calculate boundary open-sides curl vectors
-    for (int i = 0; i < count; i++)
-    {
-        int cellIdx = cellIndices[i];
-        Vector2I hexPos = cells.HexPosition[cellIdx];
-        Vector2 openSum = Vector2.Zero;
-
-        foreach (var dir in hexNeighborDirections)
-        {
-            Vector2I neighborHex = hexPos + dir;
-            if (!existingHexes.Contains(neighborHex))
-            {
-                openSum += HexGrid.HexToWorld(dir);
-            }
-        }
-
-        if (openSum.LengthSquared() > 0.0001f)
-        {
-            Vector2 outwardNormal = openSum.Normalized();
-            rawCurls[i] = new Vector2(-outwardNormal.Y, outwardNormal.X);
-        }
-        else
-        {
-            rawCurls[i] = Vector2.Zero;
-        }
-    }
-
-    // 2. Smooth / propagate to interior cells
-    var smoothedCurls = new Vector2[count];
-    int passes = 2;
-
-    for (int pass = 0; pass < passes; pass++)
-    {
-        for (int i = 0; i < count; i++)
-        {
-            Vector2 sum = rawCurls[i];
-            float weight = 1.0f;
-
-            if (i < cellNeighbors.Count)
-            {
-                var neighbors = cellNeighbors[i];
-                for (int n = 0; n < neighbors.Count; n++)
-                {
-                    int neighborCellIdx = neighbors[n];
-                    if (cellIndexToLocalMap.TryGetValue(neighborCellIdx, out int neighborLocalIdx))
-                    {
-                        sum += rawCurls[neighborLocalIdx];
-                        weight += 1.0f;
-                    }
-                }
-            }
-
-            smoothedCurls[i] = sum / weight;
-        }
-
-        Array.Copy(smoothedCurls, rawCurls, count);
-    }
-
-    // 3. Store directly into CellDataStore!
-    for (int i = 0; i < count; i++)
-    {
-        int cellIdx = cellIndices[i];
-        cells.LocalCurl[cellIdx] = rawCurls[i].LengthSquared() > 0.0001f 
-            ? rawCurls[i].Normalized() 
-            : Vector2.Zero;
-    }
-}
-
     private static long GetPairKey(int idA, int idB)
     {
         int id1 = (idA < idB) ? idA : idB;
