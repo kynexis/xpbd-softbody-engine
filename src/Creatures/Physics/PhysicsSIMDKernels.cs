@@ -266,6 +266,218 @@ public static class PhysicsSIMDKernels
     }
 
     /// <summary>
+    /// Per-Creature 4-Lane SIMD XPBD Angular Hinge Solver:
+    /// Solves a creature's angular constraints (A - B - C triples) 4 at a time using Vector128 SIMD.
+    /// All polynomial math (gradients, weights, XPBD lambda) is vectorized; the only scalar work
+    /// is the 4 Atan2 angle extractions per batch (no SIMD Atan2 intrinsic exists).
+    /// Safe to run in parallel across creatures!
+    /// </summary>
+    public static void SolveAngularConstraintsSIMD(
+        List<int> constraintIndices,
+        ConstraintDataStore constraints,
+        CellDataStore cells,
+        float globalUnbendMult,
+        float subDelta)
+    {
+        int count = constraintIndices.Count;
+        if (count == 0) return;
+
+        float globalUnbend = MathF.Max(globalUnbendMult, 0.0001f);
+        float dt2 = subDelta * subDelta;
+
+        Vector128<float> vDt2 = Vector128.Create(dt2);
+        Vector128<float> vGlobalUnbend = Vector128.Create(globalUnbend);
+        Vector128<float> vEps = Vector128.Create(0.0001f);
+        Vector128<float> vLenSqEps = Vector128.Create(0.00000001f); // (0.0001f)^2 degenerate-length guard
+        Vector128<float> vErrorThreshold = Vector128.Create(0.001f);
+        Vector128<float> vZero = Vector128<float>.Zero;
+        Vector128<float> vOne = Vector128.Create(1.0f);
+
+        int simdEnd = count - (count % 4);
+
+        for (int i = 0; i < simdEnd; i += 4)
+        {
+            int g0 = constraintIndices[i];
+            int g1 = constraintIndices[i + 1];
+            int g2 = constraintIndices[i + 2];
+            int g3 = constraintIndices[i + 3];
+
+            int a0 = constraints.CellAIndex[g0], b0 = constraints.CellBIndex[g0], c0 = constraints.CellCIndex[g0];
+            int a1 = constraints.CellAIndex[g1], b1 = constraints.CellBIndex[g1], c1 = constraints.CellCIndex[g1];
+            int a2 = constraints.CellAIndex[g2], b2 = constraints.CellBIndex[g2], c2 = constraints.CellCIndex[g2];
+            int a3 = constraints.CellAIndex[g3], b3 = constraints.CellBIndex[g3], c3 = constraints.CellCIndex[g3];
+
+            Vector128<float> vAx = Vector128.Create(cells.Position[a0].X, cells.Position[a1].X, cells.Position[a2].X,
+                cells.Position[a3].X);
+            Vector128<float> vAy = Vector128.Create(cells.Position[a0].Y, cells.Position[a1].Y, cells.Position[a2].Y,
+                cells.Position[a3].Y);
+            Vector128<float> vBx = Vector128.Create(cells.Position[b0].X, cells.Position[b1].X, cells.Position[b2].X,
+                cells.Position[b3].X);
+            Vector128<float> vBy = Vector128.Create(cells.Position[b0].Y, cells.Position[b1].Y, cells.Position[b2].Y,
+                cells.Position[b3].Y);
+            Vector128<float> vCx = Vector128.Create(cells.Position[c0].X, cells.Position[c1].X, cells.Position[c2].X,
+                cells.Position[c3].X);
+            Vector128<float> vCy = Vector128.Create(cells.Position[c0].Y, cells.Position[c1].Y, cells.Position[c2].Y,
+                cells.Position[c3].Y);
+
+            // u = A - B, v = C - B
+            Vector128<float> vUx = Vector128.Subtract(vAx, vBx);
+            Vector128<float> vUy = Vector128.Subtract(vAy, vBy);
+            Vector128<float> vVx = Vector128.Subtract(vCx, vBx);
+            Vector128<float> vVy = Vector128.Subtract(vCy, vBy);
+
+            Vector128<float> vLenUSq =
+                Vector128.Add(Vector128.Multiply(vUx, vUx), Vector128.Multiply(vUy, vUy));
+            Vector128<float> vLenVSq =
+                Vector128.Add(Vector128.Multiply(vVx, vVx), Vector128.Multiply(vVy, vVy));
+
+            // Branchless degenerate-length guard (replaces scalar len < 0.0001f early-out)
+            Vector128<float> vSafeLenUSq = Vector128.Max(vLenUSq, vLenSqEps);
+            Vector128<float> vSafeLenVSq = Vector128.Max(vLenVSq, vLenSqEps);
+
+            // Signed current angle via cross/dot
+            Vector128<float> vCross =
+                Vector128.Subtract(Vector128.Multiply(vUx, vVy), Vector128.Multiply(vUy, vVx));
+            Vector128<float> vDot =
+                Vector128.Add(Vector128.Multiply(vUx, vVx), Vector128.Multiply(vUy, vVy));
+
+            // Atan2 per lane (no SIMD intrinsic exists) + wrap to [-pi, pi]
+            float e0 = WrapAngle(MathF.Atan2(vCross.GetElement(0), vDot.GetElement(0)) - constraints.RestAngle[g0]);
+            float e1 = WrapAngle(MathF.Atan2(vCross.GetElement(1), vDot.GetElement(1)) - constraints.RestAngle[g1]);
+            float e2 = WrapAngle(MathF.Atan2(vCross.GetElement(2), vDot.GetElement(2)) - constraints.RestAngle[g2]);
+            float e3 = WrapAngle(MathF.Atan2(vCross.GetElement(3), vDot.GetElement(3)) - constraints.RestAngle[g3]);
+            Vector128<float> vAngleError = Vector128.Create(e0, e1, e2, e3);
+
+            // Branchless negligible-error skip (replaces scalar |error| < 0.001f early-out)
+            Vector128<float> skipMask = Vector128.LessThan(Vector128.Abs(vAngleError), vErrorThreshold);
+            vAngleError = Vector128.ConditionalSelect<float>(skipMask, vZero, vAngleError);
+
+            // Corrected Perpendicular Gradients (True Angle Derivatives)
+            Vector128<float> vGradAx = Vector128.Divide(vUy, vSafeLenUSq);
+            Vector128<float> vGradAy = Vector128.Divide(Vector128.Negate(vUx), vSafeLenUSq);
+            Vector128<float> vGradCx = Vector128.Divide(Vector128.Negate(vVy), vSafeLenVSq);
+            Vector128<float> vGradCy = Vector128.Divide(vVx, vSafeLenVSq);
+            Vector128<float> vGradBx = Vector128.Negate(Vector128.Add(vGradAx, vGradCx));
+            Vector128<float> vGradBy = Vector128.Negate(Vector128.Add(vGradAy, vGradCy));
+
+            Vector128<float> vWA = Vector128.Create(cells.InvMass[a0], cells.InvMass[a1], cells.InvMass[a2],
+                cells.InvMass[a3]);
+            Vector128<float> vWB = Vector128.Create(cells.InvMass[b0], cells.InvMass[b1], cells.InvMass[b2],
+                cells.InvMass[b3]);
+            Vector128<float> vWC = Vector128.Create(cells.InvMass[c0], cells.InvMass[c1], cells.InvMass[c2],
+                cells.InvMass[c3]);
+
+            Vector128<float> vSumGradients = Vector128.Add(
+                Vector128.Add(
+                    Vector128.Multiply(vWA,
+                        Vector128.Add(Vector128.Multiply(vGradAx, vGradAx),
+                            Vector128.Multiply(vGradAy, vGradAy))),
+                    Vector128.Multiply(vWB,
+                        Vector128.Add(Vector128.Multiply(vGradBx, vGradBx),
+                            Vector128.Multiply(vGradBy, vGradBy)))),
+                Vector128.Multiply(vWC,
+                    Vector128.Add(Vector128.Multiply(vGradCx, vGradCx),
+                        Vector128.Multiply(vGradCy, vGradCy))));
+
+            // XPBD: compliance = 1 / max(stiffness * globalUnbend, eps); deltaLambda = -error / (sumGradients + compliance / dt2)
+            Vector128<float> vStiffness = Vector128.Create(constraints.BaseStiffness[g0], constraints.BaseStiffness[g1],
+                constraints.BaseStiffness[g2], constraints.BaseStiffness[g3]);
+            Vector128<float> vEffStiff =
+                Vector128.Max(Vector128.Multiply(vStiffness, vGlobalUnbend), vEps);
+            Vector128<float> vAlphaTilde = Vector128.Divide(Vector128.Divide(vOne, vEffStiff), vDt2);
+
+            Vector128<float> vDeltaLambda =
+                Vector128.Divide(Vector128.Negate(vAngleError), Vector128.Add(vSumGradients, vAlphaTilde));
+
+            // Apply direct positional corrections
+            cells.Position[a0] += new Godot.Vector2(vGradAx.GetElement(0) * vWA.GetElement(0) * vDeltaLambda.GetElement(0),
+                vGradAy.GetElement(0) * vWA.GetElement(0) * vDeltaLambda.GetElement(0));
+            cells.Position[b0] += new Godot.Vector2(vGradBx.GetElement(0) * vWB.GetElement(0) * vDeltaLambda.GetElement(0),
+                vGradBy.GetElement(0) * vWB.GetElement(0) * vDeltaLambda.GetElement(0));
+            cells.Position[c0] += new Godot.Vector2(vGradCx.GetElement(0) * vWC.GetElement(0) * vDeltaLambda.GetElement(0),
+                vGradCy.GetElement(0) * vWC.GetElement(0) * vDeltaLambda.GetElement(0));
+
+            cells.Position[a1] += new Godot.Vector2(vGradAx.GetElement(1) * vWA.GetElement(1) * vDeltaLambda.GetElement(1),
+                vGradAy.GetElement(1) * vWA.GetElement(1) * vDeltaLambda.GetElement(1));
+            cells.Position[b1] += new Godot.Vector2(vGradBx.GetElement(1) * vWB.GetElement(1) * vDeltaLambda.GetElement(1),
+                vGradBy.GetElement(1) * vWB.GetElement(1) * vDeltaLambda.GetElement(1));
+            cells.Position[c1] += new Godot.Vector2(vGradCx.GetElement(1) * vWC.GetElement(1) * vDeltaLambda.GetElement(1),
+                vGradCy.GetElement(1) * vWC.GetElement(1) * vDeltaLambda.GetElement(1));
+
+            cells.Position[a2] += new Godot.Vector2(vGradAx.GetElement(2) * vWA.GetElement(2) * vDeltaLambda.GetElement(2),
+                vGradAy.GetElement(2) * vWA.GetElement(2) * vDeltaLambda.GetElement(2));
+            cells.Position[b2] += new Godot.Vector2(vGradBx.GetElement(2) * vWB.GetElement(2) * vDeltaLambda.GetElement(2),
+                vGradBy.GetElement(2) * vWB.GetElement(2) * vDeltaLambda.GetElement(2));
+            cells.Position[c2] += new Godot.Vector2(vGradCx.GetElement(2) * vWC.GetElement(2) * vDeltaLambda.GetElement(2),
+                vGradCy.GetElement(2) * vWC.GetElement(2) * vDeltaLambda.GetElement(2));
+
+            cells.Position[a3] += new Godot.Vector2(vGradAx.GetElement(3) * vWA.GetElement(3) * vDeltaLambda.GetElement(3),
+                vGradAy.GetElement(3) * vWA.GetElement(3) * vDeltaLambda.GetElement(3));
+            cells.Position[b3] += new Godot.Vector2(vGradBx.GetElement(3) * vWB.GetElement(3) * vDeltaLambda.GetElement(3),
+                vGradBy.GetElement(3) * vWB.GetElement(3) * vDeltaLambda.GetElement(3));
+            cells.Position[c3] += new Godot.Vector2(vGradCx.GetElement(3) * vWC.GetElement(3) * vDeltaLambda.GetElement(3),
+                vGradCy.GetElement(3) * vWC.GetElement(3) * vDeltaLambda.GetElement(3));
+        }
+
+        // Scalar Tail Loop (exact port of the legacy per-constraint solver)
+        for (int i = simdEnd; i < count; i++)
+        {
+            int g = constraintIndices[i];
+            int a = constraints.CellAIndex[g];
+            int b = constraints.CellBIndex[g];
+            int c = constraints.CellCIndex[g];
+
+            Vector2 posA = cells.Position[a];
+            Vector2 posB = cells.Position[b];
+            Vector2 posC = cells.Position[c];
+
+            Vector2 u = posA - posB;
+            Vector2 v = posC - posB;
+
+            float lenU = u.Length();
+            float lenV = v.Length();
+
+            if (lenU < 0.0001f || lenV < 0.0001f) continue;
+
+            float currentAngle = u.AngleTo(v);
+            float angleError = WrapAngle(currentAngle - constraints.RestAngle[g]);
+
+            if (Mathf.Abs(angleError) < 0.001f) continue;
+
+            Vector2 gradA = new Vector2(u.Y, -u.X) / (lenU * lenU);
+            Vector2 gradC = new Vector2(-v.Y, v.X) / (lenV * lenV);
+            Vector2 gradB = -gradA - gradC;
+
+            float wA = cells.InvMass[a];
+            float wB = cells.InvMass[b];
+            float wC = cells.InvMass[c];
+
+            float sumGradients = wA * gradA.LengthSquared() +
+                                 wB * gradB.LengthSquared() +
+                                 wC * gradC.LengthSquared();
+
+            if (sumGradients <= 0f) continue;
+
+            float compliance = 1.0f / MathF.Max(constraints.BaseStiffness[g] * globalUnbend, 0.0001f);
+            float alphaTilde = compliance / dt2;
+
+            float deltaLambda = -angleError / (sumGradients + alphaTilde);
+
+            cells.Position[a] += gradA * (wA * deltaLambda);
+            cells.Position[b] += gradB * (wB * deltaLambda);
+            cells.Position[c] += gradC * (wC * deltaLambda);
+        }
+    }
+
+    private static float WrapAngle(float angle)
+    {
+        float tau = Mathf.Pi * 2.0f;
+        angle = (angle + Mathf.Pi) % tau;
+        if (angle < 0f) angle += tau;
+        return angle - Mathf.Pi;
+    }
+
+    /// <summary>
     /// Ultra-Fast SoA 2D Shape Matching Kernel for a creature's ClusterDataStore:
     /// - Zero rest CoM calculations (precalculated in ClusterDataStore).
     /// - Trigonometric Hoisting: Calculates Sin/Cos ONCE per cluster (not per cell).

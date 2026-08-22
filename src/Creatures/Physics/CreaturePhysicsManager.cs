@@ -17,6 +17,7 @@ public partial class CreaturePhysicsManager : Node
     // Central Data Stores (Structure of Arrays)
     public CellDataStore Cells { get; } = new CellDataStore(16384);
     public SpringDataStore Springs { get; } = new SpringDataStore(65536);
+    public ConstraintDataStore Constraints { get; } = new ConstraintDataStore(65536);
 
     public WorldGridData Grid { get; private set; } = null!;
     public WorldSDFData SDF { get; private set; } = null!;
@@ -80,7 +81,7 @@ public partial class CreaturePhysicsManager : Node
             blueprint = CreatureBuilder.CreateLargeBlueprint(5);
         }
 
-        CreatureBuilder.BuildCreatureFromData(creature, blueprint, Cells, Springs);
+        CreatureBuilder.BuildCreatureFromData(creature, blueprint, Cells, Springs, Constraints);
 
         Vector2 com = creature.GetCenterOfMass(Cells);
         Vector2 offset = localPosition - com;
@@ -167,11 +168,12 @@ public partial class CreaturePhysicsManager : Node
                     creature.GlobalStiffnessMultiplier, 
                     subDelta);
 
-                // 2. Angular Hinge Constraints
-                _forceManager.SolveAngularConstraints(
-                    creature.AngularConstraints, 
-                    Cells, 
-                    creature.GlobalUnbendMultiplier, 
+                // 2. Angular Hinge Constraints (Per-Creature Parallel SIMD)
+                PhysicsSIMDKernels.SolveAngularConstraintsSIMD(
+                    creature.ConstraintIndices,
+                    Constraints,
+                    Cells,
+                    creature.GlobalUnbendMultiplier,
                     subDelta);
 
                 // 3. Ultra-Fast SoA 2D Shape Matching (Trig Hoisting + Precalculated Rest Offsets)
@@ -264,7 +266,7 @@ public partial class CreaturePhysicsManager : Node
                 int cellIdx = creature.CellIndices[i];
                 if (Cells.Health[cellIdx] <= 0f)
                 {
-                    creature.RemoveCell(cellIdx, Cells, Springs, Creatures);
+                    creature.RemoveCell(cellIdx, Cells, Springs, Constraints, Creatures);
                     cellDestroyed = true;
                 }
             }

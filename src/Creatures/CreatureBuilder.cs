@@ -35,7 +35,7 @@ public static class CreatureBuilder
     }
 
     public static void BuildCreatureFromData(Creature creature, Dictionary<Vector2I, CellData> data,
-        CellDataStore cells, SpringDataStore springs)
+        CellDataStore cells, SpringDataStore springs, ConstraintDataStore constraints)
     {
         if (data == null || data.Count == 0) return;
 
@@ -169,7 +169,7 @@ public static class CreatureBuilder
         }
 
         // --- Part 3: Build Angular Hinge Constraints for Thin Chains (<= 2 neighbors) ---
-        creature.AngularConstraints.Clear();
+        creature.ConstraintIndices.Clear();
         var createdAngularTriples = new HashSet<long>();
 
         foreach (CellData cellDataB in data.Values)
@@ -214,7 +214,8 @@ public static class CreatureBuilder
                         float avgUnbend = (unbendA + unbendB + unbendC) / 3.0f;
                         float stiffness = avgUnbend * creature.GlobalUnbendMultiplier;
 
-                        creature.AngularConstraints.Add(new AngularConstraint(cellA, cellB, cellC, restAngle, stiffness));
+                        int constraintIdx = constraints.AddConstraint(cellA, cellB, cellC, restAngle, stiffness);
+                        creature.ConstraintIndices.Add(constraintIdx);
                         createdAngularTriples.Add(tripleKey);
                     }
                 }

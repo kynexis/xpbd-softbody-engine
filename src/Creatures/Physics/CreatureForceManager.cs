@@ -9,82 +9,6 @@ namespace SpaceSurvival.Creatures.Physics;
 
 public class CreatureForceManager
 {
-    /// <summary>
-    /// Solves all angular hinge constraints for a specific creature.
-    /// Multi-thread safe when run per-creature.
-    /// </summary>
-    public void SolveAngularConstraints(List<AngularConstraint> constraints, CellDataStore cells, float globalUnbendMult, float subDelta)
-    {
-        int count = constraints.Count;
-        if (count == 0) return;
-
-        float globalUnbend = MathF.Max(globalUnbendMult, 0.0001f);
-
-        for (int i = 0; i < count; i++)
-        {
-            var c = constraints[i];
-            SolveAngularConstraint(c.CellA, c.CellB, c.CellC, c.RestAngle, c.Stiffness * globalUnbend, cells, subDelta);
-        }
-    }
-
-    /// <summary>
-    /// XPBD Positional Angular Hinge Constraint for 3 consecutive cells (A - B - C).
-    /// Prevents plastic folding on thin cell chains while maintaining XPBD performance.
-    /// </summary>
-    public void SolveAngularConstraint(
-        int a, int b, int c, 
-        float restAngle, 
-        float stiffness, 
-        CellDataStore cells, 
-        float subDelta)
-    {
-        Vector2 posA = cells.Position[a];
-        Vector2 posB = cells.Position[b];
-        Vector2 posC = cells.Position[c];
-
-        Vector2 u = posA - posB;
-        Vector2 v = posC - posB;
-
-        float lenU = u.Length();
-        float lenV = v.Length();
-
-        if (lenU < 0.0001f || lenV < 0.0001f) return;
-
-        // Current angle between segments
-        float currentAngle = u.AngleTo(v);
-        
-        // Angle error relative to rest blueprint angle
-        float angleError = WrapAngle(currentAngle - restAngle);
-
-        if (Mathf.Abs(angleError) < 0.001f) return;
-
-        // Corrected Perpendicular Gradients (True Angle Derivatives)
-        Vector2 gradA = new Vector2(u.Y, -u.X) / (lenU * lenU);
-        Vector2 gradC = new Vector2(-v.Y, v.X) / (lenV * lenV);
-        Vector2 gradB = -gradA - gradC;
-
-        float wA = cells.InvMass[a];
-        float wB = cells.InvMass[b];
-        float wC = cells.InvMass[c];
-
-        float sumGradients = wA * gradA.LengthSquared() + 
-                             wB * gradB.LengthSquared() + 
-                             wC * gradC.LengthSquared();
-
-        if (sumGradients <= 0f) return;
-
-        float dt2 = subDelta * subDelta;
-        float compliance = 1.0f / MathF.Max(stiffness, 0.0001f);
-        float alphaTilde = compliance / dt2;
-
-        float deltaLambda = -angleError / (sumGradients + alphaTilde);
-
-        // Apply direct positional corrections
-        cells.Position[a] += gradA * (wA * deltaLambda);
-        cells.Position[b] += gradB * (wB * deltaLambda);
-        cells.Position[c] += gradC * (wC * deltaLambda);
-    }
-    
     /// /// <summary>
     /// Closed-Form 2D PBD Shape Matching Solver.
     /// Computes the exact optimal rigid transformation (rotation + translation) of the blueprint shape
@@ -151,14 +75,6 @@ public class CreatureForceManager
 
             cells.Position[idx] += correction;
         }
-    }
-
-    private static float WrapAngle(float angle)
-    {
-        float tau = Mathf.Pi * 2.0f;
-        angle = (angle + Mathf.Pi) % tau;
-        if (angle < 0f) angle += tau;
-        return angle - Mathf.Pi;
     }
 
     /// <summary>
