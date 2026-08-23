@@ -24,6 +24,7 @@ public partial class CreaturePhysicsManager : Node
     public float TileSize { get; set; } = 16f;
 
     public IReadOnlyList<Creature> Creatures => _creatures;
+    private readonly Dictionary<int, Creature> _creatureByIdMap = new();
 
     private int _nextCreatureId = 1;
 
@@ -55,6 +56,7 @@ public partial class CreaturePhysicsManager : Node
         if (!_creatures.Contains(creature))
         {
             _creatures.Add(creature);
+            _creatureByIdMap[creature.CreatureId] = creature;
         }
     }
 
@@ -294,7 +296,13 @@ public partial class CreaturePhysicsManager : Node
 
         // --- STEP 3: Debris Rotting Decay & System Updates ---
         _profStopwatch.Restart();
-        _systemsManager.UpdateFrameSystems(Cells, Springs, ambientTemperature: 20.0f, clampedDelta);
+        _systemsManager.UpdateFrameSystems(
+            Cells, 
+            Springs, 
+            _spatialGrid, 
+            ambientTemperature: 20.0f, 
+            clampedDelta, 
+            _creatureByIdMap);
 
         // Debris Decay Pass
         for (int c = 0; c < _creatures.Count; c++)
