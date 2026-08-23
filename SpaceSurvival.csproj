@@ -19,7 +19,6 @@
     <Content Include="src\Creatures\Creature.cs.uid" />
     <Content Include="src\Creatures\CreatureBuilder.cs.uid" />
     <Content Include="src\Creatures\CreatureSystemsManager.cs.uid" />
-    <Content Include="src\Creatures\CreatureTuningData.cs.uid" />
     <Content Include="src\Creatures\EffectResolver.cs.uid" />
     <Content Include="src\Creatures\Physics\CreatureForceManager.cs.uid" />
     <Content Include="src\UI\MainMenu.tscn" />

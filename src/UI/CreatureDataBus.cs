@@ -10,8 +10,6 @@ public partial class CreatureDataBus : Node
     public Dictionary<Vector2I, CellData> DataToSpawn { get; set; } = new();
     public Dictionary<Vector2I, CellData> DataToEdit { get; set; } = new();
 
-    [Export] public CreatureTuningData TuningData { get; set; }
-
     /// <summary>
     /// Saves a creature blueprint to user storage (user://blueprints/{fileName}.json)
     /// </summary>
