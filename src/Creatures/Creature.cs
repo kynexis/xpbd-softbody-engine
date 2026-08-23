@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using Godot;
 using System.Collections.Generic;
 using SpaceSurvival.Core;
@@ -193,72 +194,80 @@ public partial class Creature : Node2D
             new(1, -1), new(-1, 1)
         };
 
-        var rawCurls = new Vector2[count];
+        // Rent zero-allocation temporary buffers from .NET ArrayPool
+        Vector2[] rawCurls = ArrayPool<Vector2>.Shared.Rent(count);
+        Vector2[] smoothedCurls = ArrayPool<Vector2>.Shared.Rent(count);
 
-        // 1. Calculate open-sides curl vectors based on CURRENT surviving hex positions
-        for (int i = 0; i < count; i++)
+        try
         {
-            int cellIdx = CellIndices[i];
-            Vector2I hexPos = cells.HexPosition[cellIdx];
-            Vector2 openSum = Vector2.Zero;
-
-            foreach (var dir in hexNeighborDirections)
-            {
-                Vector2I neighborHex = hexPos + dir;
-                if (!existingHexes.Contains(neighborHex))
-                {
-                    openSum += HexGrid.HexToWorld(dir);
-                }
-            }
-
-            if (openSum.LengthSquared() > 0.0001f)
-            {
-                Vector2 outwardNormal = openSum.Normalized();
-                rawCurls[i] = new Vector2(-outwardNormal.Y, outwardNormal.X);
-            }
-            else
-            {
-                rawCurls[i] = Vector2.Zero;
-            }
-        }
-
-        // 2. Smooth / propagate to interior cells
-        var smoothedCurls = new Vector2[count];
-        int passes = 2;
-
-        for (int pass = 0; pass < passes; pass++)
-        {
+            // 1. Calculate open-sides curl vectors based on CURRENT surviving hex positions
             for (int i = 0; i < count; i++)
             {
-                Vector2 sum = rawCurls[i];
-                float weight = 1.0f;
-
                 int cellIdx = CellIndices[i];
-                int neighborBase = cellIdx * 6;
-                int neighborCount = cells.NeighborCount[cellIdx];
-                for (int n = 0; n < neighborCount; n++)
+                Vector2I hexPos = cells.HexPosition[cellIdx];
+                Vector2 openSum = Vector2.Zero;
+
+                foreach (var dir in hexNeighborDirections)
                 {
-                    int neighborCellIdx = cells.Neighbors[neighborBase + n];
-                    if (cellIndexToLocalMap.TryGetValue(neighborCellIdx, out int neighborLocalIdx))
+                    Vector2I neighborHex = hexPos + dir;
+                    if (!existingHexes.Contains(neighborHex))
                     {
-                        sum += rawCurls[neighborLocalIdx];
-                        weight += 1.0f;
+                        openSum += HexGrid.HexToWorld(dir);
                     }
                 }
 
-                smoothedCurls[i] = sum / weight;
+                if (openSum.LengthSquared() > 0.0001f)
+                {
+                    Vector2 outwardNormal = openSum.Normalized();
+                    rawCurls[i] = new Vector2(-outwardNormal.Y, outwardNormal.X);
+                }
+                else
+                {
+                    rawCurls[i] = Vector2.Zero;
+                }
             }
 
-            Array.Copy(smoothedCurls, rawCurls, count);
-        }
+            // 2. Smooth / propagate to interior cells
+            int passes = 2;
+            for (int pass = 0; pass < passes; pass++)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    Vector2 sum = rawCurls[i];
+                    float weight = 1.0f;
 
-        // 3. Store directly into CellDataStore!
-        for (int i = 0; i < count; i++)
+                    int cellIdx = CellIndices[i];
+                    int neighborBase = cellIdx * 6;
+                    int neighborCount = cells.NeighborCount[cellIdx];
+                    for (int n = 0; n < neighborCount; n++)
+                    {
+                        int neighborCellIdx = cells.Neighbors[neighborBase + n];
+                        if (cellIndexToLocalMap.TryGetValue(neighborCellIdx, out int neighborLocalIdx))
+                        {
+                            sum += rawCurls[neighborLocalIdx];
+                            weight += 1.0f;
+                        }
+                    }
+
+                    smoothedCurls[i] = sum / weight;
+                }
+
+                Array.Copy(smoothedCurls, rawCurls, count);
+            }
+
+            // 3. Store directly into CellDataStore!
+            for (int i = 0; i < count; i++)
+            {
+                int cellIdx = CellIndices[i];
+                cells.LocalCurl[cellIdx] = rawCurls[i].LengthSquared() > 0.0001f
+                    ? rawCurls[i].Normalized()
+                    : Vector2.Zero;
+            }
+        }
+        finally
         {
-            int cellIdx = CellIndices[i];
-            cells.LocalCurl[cellIdx] = rawCurls[i].LengthSquared() > 0.0001f
-                ? rawCurls[i].Normalized()
-                : Vector2.Zero;
+            ArrayPool<Vector2>.Shared.Return(rawCurls);
+            ArrayPool<Vector2>.Shared.Return(smoothedCurls);
         }
     }
 
@@ -729,17 +738,21 @@ public partial class Creature : Node2D
                 int current = queue.Dequeue();
                 island.Add(current);
 
-                for (int k = 0; k < SpringIndices.Count; k++)
+                // Fast O(1) Neighbor Traversal using 1st-ring neighbor cache + pair lookup
+                int neighborBase = current * 6;
+                int neighborCount = cells.NeighborCount[current];
+
+                for (int n = 0; n < neighborCount; n++)
                 {
-                    int s = SpringIndices[k];
-                    if (springs.CellAIndex[s] == current || springs.CellBIndex[s] == current)
+                    int neighbor = cells.Neighbors[neighborBase + n];
+
+                    if (!visited.Contains(neighbor) && 
+                        CellIndexSet.Contains(neighbor) && 
+                        !cells.IsSevered[neighbor] && 
+                        AreCellsConnected(current, neighbor)) // O(1) HashSet lookup!
                     {
-                        int neighbor = (springs.CellAIndex[s] == current) ? springs.CellBIndex[s] : springs.CellAIndex[s];
-                        if (!visited.Contains(neighbor) && CellIndexSet.Contains(neighbor) && !cells.IsSevered[neighbor])
-                        {
-                            visited.Add(neighbor);
-                            queue.Enqueue(neighbor);
-                        }
+                        visited.Add(neighbor);
+                        queue.Enqueue(neighbor);
                     }
                 }
             }
@@ -798,7 +811,6 @@ public partial class Creature : Node2D
 
                     if (springIdx != lastSpringGlobalIdx)
                     {
-                        // Search ALL creatures so Creature B's spring index is updated!
                         RemapGlobalSpringIndex(lastSpringGlobalIdx, springIdx, allCreatures);
                     }
 
