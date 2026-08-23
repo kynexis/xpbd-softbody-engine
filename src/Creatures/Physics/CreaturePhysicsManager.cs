@@ -277,7 +277,7 @@ public partial class CreaturePhysicsManager : Node
             var creature = _creatures[c];
             bool cellDestroyed = false;
 
-            // 1. Clean up main body cells
+            // 1. Main body cells (processed immediately)
             for (int i = creature.CellIndices.Count - 1; i >= 0; i--)
             {
                 int cellIdx = creature.CellIndices[i];
@@ -288,14 +288,27 @@ public partial class CreaturePhysicsManager : Node
                 }
             }
 
-            // 2. Clean up decaying severed debris
-            for (int i = creature.SeveredCellIndices.Count - 1; i >= 0; i--)
+            // 2. Severed debris cells (Throttled max 15 per frame to prevent CPU spikes!)
+            bool severedDestroyed = false;
+            int debrisRemovedThisFrame = 0;
+            int maxDebrisPerFrame = 15;
+
+            for (int i = creature.SeveredCellIndices.Count - 1; i >= 0 && debrisRemovedThisFrame < maxDebrisPerFrame; i--)
             {
                 int cellIdx = creature.SeveredCellIndices[i];
                 if (Cells.Health[cellIdx] <= 0.001f)
                 {
-                    creature.RemoveSeveredCell(cellIdx, Cells, Springs, Constraints, Creatures);
+                    // Skip pair refresh inside loop
+                    creature.RemoveSeveredCell(cellIdx, Cells, Springs, Constraints, Creatures, skipPairRefresh: true);
+                    severedDestroyed = true;
+                    debrisRemovedThisFrame++;
                 }
+            }
+
+            // Refresh pairs ONCE after batch debris removal
+            if (severedDestroyed)
+            {
+                creature.RefreshConnectedCellPairs(Springs);
             }
 
             if (cellDestroyed)

@@ -1004,7 +1004,7 @@ public partial class Creature : Node2D
     }
     
     public void RemoveSeveredCell(int cellIndex, CellDataStore cells, SpringDataStore springs,
-    ConstraintDataStore constraints, IReadOnlyList<Creature> allCreatures = null)
+    ConstraintDataStore constraints, IReadOnlyList<Creature> allCreatures = null, bool skipPairRefresh = false)
     {
         SeveredCellIndices.Remove(cellIndex);
 
@@ -1067,13 +1067,16 @@ public partial class Creature : Node2D
 
             owner.RemapCellIndex(lastMovedIndex, cellIndex, constraints);
 
-            if (owner != this)
+            if (owner != this && !skipPairRefresh)
             {
                 owner.RefreshConnectedCellPairs(springs);
             }
         }
 
-        RefreshConnectedCellPairs(springs);
+        if (!skipPairRefresh)
+        {
+            RefreshConnectedCellPairs(springs);
+        }
     }
     
     private void RemapGlobalConstraintIndex(int oldGlobalIdx, int newGlobalIdx, IReadOnlyList<Creature> allCreatures)
