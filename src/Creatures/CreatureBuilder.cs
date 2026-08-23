@@ -117,13 +117,14 @@ public static class CreatureBuilder
         // --- Part 1C: Center Blueprint Positions ---
         Vector2 blueprintCenter = Vector2.Zero;
         float totalBlueprintMass = 0f;
+        creature.BlueprintCenter = blueprintCenter;
 
         for (int i = 0; i < creature.CellIndices.Count; i++)
         {
             int idx = creature.CellIndices[i];
-            float m = cells.Mass[idx];
-            blueprintCenter += cells.LocalBlueprintPosition[idx] * m;
-            totalBlueprintMass += m;
+            cells.LocalBlueprintPosition[idx] -= blueprintCenter;
+            cells.Position[idx] = cells.LocalBlueprintPosition[idx];
+            cells.PreviousPosition[idx] = cells.Position[idx];
         }
 
         if (totalBlueprintMass > 0.0001f)

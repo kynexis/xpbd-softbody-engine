@@ -197,8 +197,7 @@ public partial class CreaturePhysicsManager : Node
                 int parentA = Cells.ParentCreatureId[cellA];
                 float radiusA = Cells.Radius[cellA];
                 float wA = Cells.InvMass[cellA];
-
-                // Uses SpatialGrid's exact CellSize automatically!
+                
                 var (gridX, gridY) = _spatialGrid.GetGridCoords(posA);
 
                 for (int dx = -1; dx <= 1; dx++)
@@ -234,6 +233,23 @@ public partial class CreaturePhysicsManager : Node
                                         Cells.Position[cellA] += correctionA;
                                         Cells.Position[cellB] -= correctionB;
                                     }
+
+                                    // --- SPIKE CONTACT DAMAGE ---
+                                    float spikeDamageRate = 8.0f; // Increased from 3.0f for punchy impact damage
+
+                                    if (Cells.Type[cellA] == CellType.Spike && Cells.Type[cellB] != CellType.Spike)
+                                    {
+                                        float dmg = spikeDamageRate * subDelta;
+                                        Cells.Health[cellB] = MathF.Max(0f, Cells.Health[cellB] - dmg);
+                                        Cells.DamageCooldownTimer[cellB] = 2.0f;
+                                    }
+
+                                    if (Cells.Type[cellB] == CellType.Spike && Cells.Type[cellA] != CellType.Spike)
+                                    {
+                                        float dmg = spikeDamageRate * subDelta;
+                                        Cells.Health[cellA] = MathF.Max(0f, Cells.Health[cellA] - dmg);
+                                        Cells.DamageCooldownTimer[cellA] = 2.0f;
+                                    }
                                 }
                             }
                             cellB = _spatialGrid.CellNext[cellB];
@@ -261,26 +277,38 @@ public partial class CreaturePhysicsManager : Node
             var creature = _creatures[c];
             bool cellDestroyed = false;
 
+            // 1. Clean up main body cells
             for (int i = creature.CellIndices.Count - 1; i >= 0; i--)
             {
                 int cellIdx = creature.CellIndices[i];
-                if (Cells.Health[cellIdx] <= 0f)
+                if (Cells.Health[cellIdx] <= 0.001f)
                 {
                     creature.RemoveCell(cellIdx, Cells, Springs, Constraints, Creatures);
                     cellDestroyed = true;
                 }
             }
 
+            // 2. Clean up decaying severed debris
+            for (int i = creature.SeveredCellIndices.Count - 1; i >= 0; i--)
+            {
+                int cellIdx = creature.SeveredCellIndices[i];
+                if (Cells.Health[cellIdx] <= 0.001f)
+                {
+                    creature.RemoveSeveredCell(cellIdx, Cells, Springs, Constraints, Creatures);
+                }
+            }
+
             if (cellDestroyed)
             {
-                creature.CheckAndHandleSegmentation(Cells, Springs);
+                creature.CombatRegrowthTimer = 0f;
+                creature.CheckAndHandleSegmentation(Cells, Springs, Creatures);
                 creature.RecalculateSurfaceFlags(Cells);
                 creature.RecalculateLocalCurls(Cells);
             }
 
             creature.RegrowBlueprintCells(Cells, Springs, clampedDelta);
 
-            if (creature.CellIndices.Count == 0)
+            if (creature.CellIndices.Count == 0 && creature.SeveredCellIndices.Count == 0)
             {
                 creature.QueueFree();
                 _creatures.RemoveAt(c);

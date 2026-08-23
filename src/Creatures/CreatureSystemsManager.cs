@@ -39,17 +39,20 @@ public class CreatureSystemsManager
             int a = springs.CellAIndex[i];
             int b = springs.CellBIndex[i];
 
-            // Biomass Transfer (Only execute if health difference exists!)
-            float hDiff = cells.Health[a] - cells.Health[b];
-            if (Mathf.Abs(hDiff) > 0.001f)
+            // Biomass Transfer (Only transfer if BOTH cells are alive!)
+            if (cells.Health[a] > 0.001f && cells.Health[b] > 0.001f)
             {
-                float bResA = 1f / cells.BiomassConductivity[a];
-                float bResB = 1f / cells.BiomassConductivity[b];
-                if (bResA + bResB > 0)
+                float hDiff = cells.Health[a] - cells.Health[b];
+                if (Mathf.Abs(hDiff) > 0.001f)
                 {
-                    float bCurrent = hDiff / (bResA + bResB);
-                    cells.HealthDelta[a] -= (bCurrent / cells.MaxBiomassStorage[a]) * delta;
-                    cells.HealthDelta[b] += (bCurrent / cells.MaxBiomassStorage[b]) * delta;
+                    float bResA = 1f / cells.BiomassConductivity[a];
+                    float bResB = 1f / cells.BiomassConductivity[b];
+                    if (bResA + bResB > 0)
+                    {
+                        float bCurrent = hDiff / (bResA + bResB);
+                        cells.HealthDelta[a] -= (bCurrent / cells.MaxBiomassStorage[a]) * delta;
+                        cells.HealthDelta[b] += (bCurrent / cells.MaxBiomassStorage[b]) * delta;
+                    }
                 }
             }
 

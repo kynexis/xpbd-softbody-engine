@@ -48,7 +48,7 @@ public partial class Creature : Node2D
     /// 0.05 = Soft & fluid | 0.15 = Firm & responsive | 0.40+ = Highly rigid
     /// </summary>
     [Export]
-    public float ShapeMatchingWeight { get; set; } = 0.25f;
+    public float ShapeMatchingWeight { get; set; } = 0.4f;
 
     [ExportGroup("Regrowth System")]
     [Export]
@@ -87,6 +87,7 @@ public partial class Creature : Node2D
     private Camera2D _playerCamera;
     private bool _isPlayerControlled = false;
 
+    public Vector2 BlueprintCenter { get; set; } = Vector2.Zero;
     public Dictionary<Vector2I, CellData> OriginalBlueprint { get; set; } = new();
     public SpatialGrid CollisionGrid { get; set; }
 
@@ -163,6 +164,7 @@ public partial class Creature : Node2D
             Multimesh = multiMesh,
             Material = shaderMaterial,
             ShowBehindParent = true,
+            ZIndex = -1,
             TopLevel = true
         };
 
@@ -420,6 +422,42 @@ public partial class Creature : Node2D
         CurrentThrustInput = Mathf.Clamp(thrust, 0f, 1f);
         CurrentTurnInput = Mathf.Clamp(turn, -1f, 1f);
     }
+    
+    public void UpdateNeighborCache(CellDataStore cells)
+    {
+        Vector2I[] hexNeighborDirections =
+        {
+            new(1, 0), new(-1, 0),
+            new(0, 1), new(0, -1),
+            new(1, -1), new(-1, 1)
+        };
+
+        var existingCellMap = new Dictionary<Vector2I, int>();
+        for (int i = 0; i < CellIndices.Count; i++)
+        {
+            int idx = CellIndices[i];
+            existingCellMap[cells.HexPosition[idx]] = idx;
+        }
+
+        for (int i = 0; i < CellIndices.Count; i++)
+        {
+            int cellA = CellIndices[i];
+            Vector2I posA = cells.HexPosition[cellA];
+            int neighborBase = cellA * 6;
+            int neighborCount = 0;
+
+            foreach (Vector2I dir in hexNeighborDirections)
+            {
+                Vector2I posB = posA + dir;
+                if (existingCellMap.TryGetValue(posB, out int cellB))
+                {
+                    cells.Neighbors[neighborBase + neighborCount++] = cellB;
+                }
+            }
+
+            cells.NeighborCount[cellA] = (byte)neighborCount;
+        }
+    }
 
     public void RegrowBlueprintCells(CellDataStore cells, SpringDataStore springs, float delta)
     {
@@ -430,19 +468,17 @@ public partial class Creature : Node2D
         if (CombatRegrowthTimer < BlueprintRegrowthDelay) return;
 
         int regrownThisFrame = 0;
-        int maxRegrowPerFrame = 2;
+        int maxRegrowPerFrame = 1;
 
         Vector2I[] hexDirs = { new(1, 0), new(-1, 0), new(0, 1), new(0, -1), new(1, -1), new(-1, 1) };
 
         while (regrownThisFrame < maxRegrowPerFrame && CellIndices.Count < OriginalBlueprint.Count)
         {
-            var existingHexes = new HashSet<Vector2I>();
             var existingCellMap = new Dictionary<Vector2I, int>();
 
             for (int i = 0; i < CellIndices.Count; i++)
             {
                 int idx = CellIndices[i];
-                existingHexes.Add(cells.HexPosition[idx]);
                 existingCellMap[cells.HexPosition[idx]] = idx;
             }
 
@@ -457,16 +493,44 @@ public partial class Creature : Node2D
                 {
                     Vector2I neighborHex = parentHex + dir;
 
-                    if (!existingHexes.Contains(neighborHex) &&
+                    if (!existingCellMap.ContainsKey(neighborHex) &&
                         OriginalBlueprint.TryGetValue(neighborHex, out var cellData))
                     {
                         CellTypeProperties props = CellProperties.Properties[cellData.Type];
-                        Vector2 blueprintPos = HexGrid.HexToWorld(cellData.HexPosition);
-                        Vector2 blueprintOffset = HexGrid.HexToWorld(dir);
-                        Vector2 spawnPos = cells.Position[parentIdx] + blueprintOffset.Rotated(CurrentAngle);
 
-                        int newCellIdx = cells.AddCell(spawnPos, blueprintPos, cellData.HexPosition, cellData.Type,
-                            props, CreatureId);
+                        Vector2 blueprintPos = HexGrid.HexToWorld(cellData.HexPosition) - BlueprintCenter;
+
+                        // NOTCH CENTERING: Average predicted spawn positions across ALL existing adjacent neighbors
+                        Vector2 spawnPosSum = Vector2.Zero;
+                        int validNeighborCount = 0;
+
+                        foreach (var nDir in hexDirs)
+                        {
+                            Vector2I existingNeighborHex = neighborHex + nDir;
+                            if (existingCellMap.TryGetValue(existingNeighborHex, out int nIdx))
+                            {
+                                Vector2 nBpOffset = blueprintPos - cells.LocalBlueprintPosition[nIdx];
+                                float nAngle = cells.Orientation[nIdx].Angle() + Mathf.Pi / 2f;
+
+                                spawnPosSum += cells.Position[nIdx] + nBpOffset.Rotated(nAngle);
+                                validNeighborCount++;
+                            }
+                        }
+
+                        Vector2 bpOffset = blueprintPos - cells.LocalBlueprintPosition[parentIdx];
+                        float parentAngle = cells.Orientation[parentIdx].Angle() + Mathf.Pi / 2f;
+                        Vector2 fallbackSpawnPos = cells.Position[parentIdx] + bpOffset.Rotated(parentAngle);
+
+                        Vector2 spawnPos = (validNeighborCount > 0)
+                            ? (spawnPosSum / validNeighborCount)
+                            : fallbackSpawnPos;
+
+                        int newCellIdx = cells.AddCell(spawnPos, blueprintPos, cellData.HexPosition, cellData.Type, props, CreatureId);
+
+                        Vector2 parentVel = cells.Velocity[parentIdx];
+                        cells.Velocity[newCellIdx] = parentVel;
+                        cells.PreviousPosition[newCellIdx] = spawnPos - (parentVel * delta);
+
                         cells.Mass[newCellIdx] *= GlobalMassMultiplier;
                         cells.InvMass[newCellIdx] = cells.Mass[newCellIdx] > 0f ? 1.0f / cells.Mass[newCellIdx] : 0f;
                         cells.Radius[newCellIdx] *= GlobalRadiusMultiplier;
@@ -490,8 +554,10 @@ public partial class Creature : Node2D
 
         if (regrownThisFrame > 0)
         {
+            UpdateNeighborCache(cells);
             RecalculateSurfaceFlags(cells);
             RecalculateLocalCurls(cells);
+            RebuildClusters(cells);
         }
     }
 
@@ -511,10 +577,10 @@ public partial class Creature : Node2D
             existingCellMap[cells.HexPosition[idx]] = idx;
         }
 
-        float regrownMaturity = 0.25f;
+        // 2. FULL MATURITY (1.0) for tight, instant spring binding
+        float regrownMaturity = 1.0f; 
         Vector2I newHex = cells.HexPosition[newCellIdx];
 
-        // 1. Primary 1st-Neighbor Springs
         foreach (var dir in hexNeighborDirections)
         {
             Vector2I posB = newHex + dir;
@@ -523,70 +589,6 @@ public partial class Creature : Node2D
                 if (!AreCellsConnected(newCellIdx, cellB))
                 {
                     AddSpring(newCellIdx, cellB, cells, springs, regrownMaturity);
-                }
-            }
-        }
-
-        // 2. 2nd-Neighbor Cross-Bracing Springs
-        var cellsToCrossBrace = new List<int> { newCellIdx };
-        foreach (var dir in hexNeighborDirections)
-        {
-            if (existingCellMap.TryGetValue(newHex + dir, out int nCell))
-            {
-                cellsToCrossBrace.Add(nCell);
-            }
-        }
-
-        foreach (int centerIdx in cellsToCrossBrace)
-        {
-            List<int> validNeighbors = new List<int>();
-            foreach (var dir in hexNeighborDirections)
-            {
-                if (existingCellMap.TryGetValue(cells.HexPosition[centerIdx] + dir, out int nCell))
-                {
-                    validNeighbors.Add(nCell);
-                }
-            }
-
-            for (int i = 0; i < validNeighbors.Count; i++)
-            {
-                for (int j = i + 1; j < validNeighbors.Count; j++)
-                {
-                    int cellA = validNeighbors[i];
-                    int cellC = validNeighbors[j];
-
-                    if (AreCellsConnected(cellA, cellC)) continue;
-
-                    float unbendA = CellProperties.Properties[cells.Type[cellA]].Unbend;
-                    float unbendC = CellProperties.Properties[cells.Type[cellC]].Unbend;
-                    float averageUnbend = (unbendA + unbendC) / 2.0f;
-                    float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 1f;
-
-                    float restingLength = cells.LocalBlueprintPosition[cellA]
-                        .DistanceTo(cells.LocalBlueprintPosition[cellC]);
-
-                    AddSpring(cellA, cellC, restingLength, effectiveStiffness, springs, regrownMaturity);
-                }
-            }
-        }
-
-        // 3. 3rd-Neighbor Vertebral Spine Springs
-        foreach (var dir in hexNeighborDirections)
-        {
-            Vector2I posD1 = newHex + (dir * 3);
-            if (existingCellMap.TryGetValue(posD1, out int cellD1))
-            {
-                if (!AreCellsConnected(newCellIdx, cellD1))
-                {
-                    float unbendNew = CellProperties.Properties[cells.Type[newCellIdx]].Unbend;
-                    float unbendD = CellProperties.Properties[cells.Type[cellD1]].Unbend;
-                    float averageUnbend = (unbendNew + unbendD) / 2.0f;
-                    float effectiveStiffness = averageUnbend * GlobalUnbendMultiplier * 0.70f;
-
-                    float restingLength = cells.LocalBlueprintPosition[newCellIdx]
-                        .DistanceTo(cells.LocalBlueprintPosition[cellD1]);
-
-                    AddSpring(newCellIdx, cellD1, restingLength, effectiveStiffness, springs, regrownMaturity);
                 }
             }
         }
@@ -634,8 +636,78 @@ public partial class Creature : Node2D
             cells.IsSurfaceCell[idx] = isRing2;
         }
     }
+    
+    public void RebuildClusters(CellDataStore cells)
+    {
+        Clusters.Clear();
+        if (CellIndices.Count == 0) return;
 
-    public void CheckAndHandleSegmentation(CellDataStore cells, SpringDataStore springs)
+        var existingCellMap = new Dictionary<Vector2I, int>();
+        for (int i = 0; i < CellIndices.Count; i++)
+        {
+            int idx = CellIndices[i];
+            existingCellMap[cells.HexPosition[idx]] = idx;
+        }
+
+        Vector2I[] hexNeighborDirections =
+        {
+            new(1, 0), new(-1, 0),
+            new(0, 1), new(0, -1),
+            new(1, -1), new(-1, 1)
+        };
+
+        var clusteredCells = new HashSet<int>();
+
+        // 1. Generate staggered hex clusters
+        for (int i = 0; i < CellIndices.Count; i++)
+        {
+            int idx = CellIndices[i];
+            Vector2I hex = cells.HexPosition[idx];
+
+            if (Math.Abs(hex.X + 2 * hex.Y) % 3 != 0) continue;
+
+            var cluster = new List<int> { idx };
+            foreach (Vector2I dir in hexNeighborDirections)
+            {
+                if (existingCellMap.TryGetValue(hex + dir, out int nIdx))
+                {
+                    cluster.Add(nIdx);
+                }
+            }
+
+            if (cluster.Count >= 3)
+            {
+                Clusters.AddCluster(cluster, cells);
+                for (int c = 0; c < cluster.Count; c++) clusteredCells.Add(cluster[c]);
+            }
+        }
+
+        // 2. Orphan sweep so all regrown cells are covered
+        for (int i = 0; i < CellIndices.Count; i++)
+        {
+            int idx = CellIndices[i];
+            if (!clusteredCells.Contains(idx))
+            {
+                Vector2I hex = cells.HexPosition[idx];
+                var orphanCluster = new List<int> { idx };
+
+                foreach (Vector2I dir in hexNeighborDirections)
+                {
+                    if (existingCellMap.TryGetValue(hex + dir, out int nIdx))
+                    {
+                        orphanCluster.Add(nIdx);
+                    }
+                }
+
+                if (orphanCluster.Count >= 2)
+                {
+                    Clusters.AddCluster(orphanCluster, cells);
+                }
+            }
+        }
+    }
+
+    public void CheckAndHandleSegmentation(CellDataStore cells, SpringDataStore springs, IReadOnlyList<Creature> allCreatures = null)
     {
         if (CellIndices.Count == 0) return;
 
@@ -657,15 +729,13 @@ public partial class Creature : Node2D
                 int current = queue.Dequeue();
                 island.Add(current);
 
-                for (int s = 0; s < springs.Count; s++)
+                for (int k = 0; k < SpringIndices.Count; k++)
                 {
+                    int s = SpringIndices[k];
                     if (springs.CellAIndex[s] == current || springs.CellBIndex[s] == current)
                     {
-                        int neighbor = (springs.CellAIndex[s] == current)
-                            ? springs.CellBIndex[s]
-                            : springs.CellAIndex[s];
-                        if (!visited.Contains(neighbor) && CellIndexSet.Contains(neighbor) &&
-                            !cells.IsSevered[neighbor])
+                        int neighbor = (springs.CellAIndex[s] == current) ? springs.CellBIndex[s] : springs.CellAIndex[s];
+                        if (!visited.Contains(neighbor) && CellIndexSet.Contains(neighbor) && !cells.IsSevered[neighbor])
                         {
                             visited.Add(neighbor);
                             queue.Enqueue(neighbor);
@@ -673,7 +743,6 @@ public partial class Creature : Node2D
                     }
                 }
             }
-
             islands.Add(island);
         }
 
@@ -701,12 +770,47 @@ public partial class Creature : Node2D
 
         var mainSet = new HashSet<int>(mainIsland);
 
-        // Filter local clusters to keep only those fully inside the main body
-        Clusters.RemoveInvalidClusters(mainSet);
+        var severedCells = new List<int>();
+        for (int i = 0; i < CellIndices.Count; i++)
+        {
+            int idx = CellIndices[i];
+            if (!mainSet.Contains(idx))
+            {
+                severedCells.Add(idx);
+            }
+        }
 
+        foreach (int severedIdx in severedCells)
+        {
+            CellIndices.Remove(severedIdx);
+            CellIndexSet.Remove(severedIdx);
+
+            cells.IsSevered[severedIdx] = true;
+            SeveredCellIndices.Add(severedIdx);
+
+            for (int s = SpringIndices.Count - 1; s >= 0; s--)
+            {
+                int springIdx = SpringIndices[s];
+                if (springs.CellAIndex[springIdx] == severedIdx || springs.CellBIndex[springIdx] == severedIdx)
+                {
+                    int lastSpringGlobalIdx = springs.Count - 1;
+                    springs.RemoveSpringAtSwapPop(springIdx);
+
+                    if (springIdx != lastSpringGlobalIdx)
+                    {
+                        // Search ALL creatures so Creature B's spring index is updated!
+                        RemapGlobalSpringIndex(lastSpringGlobalIdx, springIdx, allCreatures);
+                    }
+
+                    SpringIndices.RemoveAt(s);
+                }
+            }
+        }
+
+        RebuildClusters(cells);
         RecalculateSurfaceFlags(cells);
+        RefreshConnectedCellPairs(springs);
     }
-
 
     public void UpdateRenderInstances(CellDataStore cells)
     {
@@ -808,12 +912,11 @@ public partial class Creature : Node2D
     }
 
     public void RemoveCell(int cellIndex, CellDataStore cells, SpringDataStore springs,
-        ConstraintDataStore constraints, IReadOnlyList<Creature> allCreatures = null)
+    ConstraintDataStore constraints, IReadOnlyList<Creature> allCreatures = null)
     {
         CellIndices.Remove(cellIndex);
         CellIndexSet.Remove(cellIndex);
 
-        // Remove dead cell from clusters
         Clusters.RemoveInvalidClusters(CellIndexSet);
 
         for (int i = SpringIndices.Count - 1; i >= 0; i--)
@@ -821,13 +924,14 @@ public partial class Creature : Node2D
             int g = SpringIndices[i];
             if (springs.CellAIndex[g] == cellIndex || springs.CellBIndex[g] == cellIndex)
             {
-                int last = springs.Count - 1;
-                int lastEntryPos = SpringIndices.IndexOf(last);
+                int lastSpringGlobalIdx = springs.Count - 1;
                 springs.RemoveSpringAtSwapPop(g);
-                if (lastEntryPos != -1 && lastEntryPos != i)
+
+                if (g != lastSpringGlobalIdx)
                 {
-                    SpringIndices[lastEntryPos] = g;
+                    RemapGlobalSpringIndex(lastSpringGlobalIdx, g, allCreatures);
                 }
+
                 SpringIndices.RemoveAt(i);
             }
         }
@@ -835,17 +939,94 @@ public partial class Creature : Node2D
         for (int i = ConstraintIndices.Count - 1; i >= 0; i--)
         {
             int g = ConstraintIndices[i];
-            if (constraints.CellAIndex[g] == cellIndex ||
-                constraints.CellBIndex[g] == cellIndex ||
+            if (constraints.CellAIndex[g] == cellIndex || constraints.CellBIndex[g] == cellIndex ||
                 constraints.CellCIndex[g] == cellIndex)
             {
-                int last = constraints.Count - 1;
-                int lastEntryPos = ConstraintIndices.IndexOf(last);
+                int lastConstraintGlobalIdx = constraints.Count - 1;
                 constraints.RemoveConstraintAtSwapPop(g);
-                if (lastEntryPos != -1 && lastEntryPos != i)
+
+                if (g != lastConstraintGlobalIdx)
                 {
-                    ConstraintIndices[lastEntryPos] = g;
+                    ConstraintIndices.RemoveAt(i);
                 }
+                else
+                {
+                    ConstraintIndices.RemoveAt(i);
+                }
+            }
+        }
+
+        int lastMovedIndex = cells.RemoveAtSwapPop(cellIndex);
+
+        if (cellIndex != lastMovedIndex && lastMovedIndex > 0)
+        {
+            cells.RemapCellIndex(lastMovedIndex, cellIndex);
+            springs.RemapCellIndex(lastMovedIndex, cellIndex);
+
+            int movedCellOwnerId = cells.ParentCreatureId[cellIndex];
+            Creature owner = this;
+
+            if (movedCellOwnerId != CreatureId && allCreatures != null)
+            {
+                for (int c = 0; c < allCreatures.Count; c++)
+                {
+                    if (allCreatures[c].CreatureId == movedCellOwnerId)
+                    {
+                        owner = allCreatures[c];
+                        break;
+                    }
+                }
+            }
+
+            owner.RemapCellIndex(lastMovedIndex, cellIndex, constraints);
+
+            // If the moved cell belonged to another creature, refresh that creature too
+            if (owner != this)
+            {
+                owner.RefreshConnectedCellPairs(springs);
+            }
+        }
+
+        // ALWAYS refresh THIS creature's connected cell pairs after cell/spring removal!
+        RefreshConnectedCellPairs(springs);
+    }
+    
+    public void RemoveSeveredCell(int cellIndex, CellDataStore cells, SpringDataStore springs,
+    ConstraintDataStore constraints, IReadOnlyList<Creature> allCreatures = null)
+    {
+        SeveredCellIndices.Remove(cellIndex);
+
+        for (int i = SpringIndices.Count - 1; i >= 0; i--)
+        {
+            int g = SpringIndices[i];
+            if (springs.CellAIndex[g] == cellIndex || springs.CellBIndex[g] == cellIndex)
+            {
+                int lastSpringGlobalIdx = springs.Count - 1;
+                springs.RemoveSpringAtSwapPop(g);
+
+                if (g != lastSpringGlobalIdx)
+                {
+                    RemapGlobalSpringIndex(lastSpringGlobalIdx, g, allCreatures);
+                }
+
+                SpringIndices.RemoveAt(i);
+            }
+        }
+
+        for (int i = ConstraintIndices.Count - 1; i >= 0; i--)
+        {
+            int g = ConstraintIndices[i];
+            if (constraints.CellAIndex[g] == cellIndex || constraints.CellBIndex[g] == cellIndex ||
+                constraints.CellCIndex[g] == cellIndex)
+            {
+                int lastConstraintGlobalIdx = constraints.Count - 1;
+                constraints.RemoveConstraintAtSwapPop(g);
+
+                if (g != lastConstraintGlobalIdx)
+                {
+                    RemapGlobalConstraintIndex(lastConstraintGlobalIdx, g, allCreatures);
+                }
+
                 ConstraintIndices.RemoveAt(i);
             }
         }
@@ -873,11 +1054,67 @@ public partial class Creature : Node2D
             }
 
             owner.RemapCellIndex(lastMovedIndex, cellIndex, constraints);
+
+            if (owner != this)
+            {
+                owner.RefreshConnectedCellPairs(springs);
+            }
         }
 
-        if (multiMeshInstance != null && multiMeshInstance.Multimesh != null)
+        RefreshConnectedCellPairs(springs);
+    }
+    
+    private void RemapGlobalConstraintIndex(int oldGlobalIdx, int newGlobalIdx, IReadOnlyList<Creature> allCreatures)
+    {
+        int idx = ConstraintIndices.IndexOf(oldGlobalIdx);
+        if (idx != -1)
         {
-            multiMeshInstance.Multimesh.InstanceCount = CellIndices.Count;
+            ConstraintIndices[idx] = newGlobalIdx;
+            return;
+        }
+
+        if (allCreatures != null)
+        {
+            for (int c = 0; c < allCreatures.Count; c++)
+            {
+                var other = allCreatures[c];
+                if (other != this)
+                {
+                    int otherIdx = other.ConstraintIndices.IndexOf(oldGlobalIdx);
+                    if (otherIdx != -1)
+                    {
+                        other.ConstraintIndices[otherIdx] = newGlobalIdx;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    
+    private void RemapGlobalSpringIndex(int oldGlobalIdx, int newGlobalIdx, IReadOnlyList<Creature> allCreatures)
+    {
+        int idx = SpringIndices.IndexOf(oldGlobalIdx);
+        if (idx != -1)
+        {
+            SpringIndices[idx] = newGlobalIdx;
+            return;
+        }
+
+        if (allCreatures != null)
+        {
+            for (int c = 0; c < allCreatures.Count; c++)
+            {
+                var other = allCreatures[c];
+                if (other != this)
+                {
+                    int otherIdx = other.SpringIndices.IndexOf(oldGlobalIdx);
+                    if (otherIdx != -1)
+                    {
+                        other.SpringIndices[otherIdx] = newGlobalIdx;
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -885,16 +1122,17 @@ public partial class Creature : Node2D
     {
         int idx = CellIndices.IndexOf(oldIndex);
         if (idx != -1) CellIndices[idx] = newIndex;
+
+        int sIdx = SeveredCellIndices.IndexOf(oldIndex);
+        if (sIdx != -1) SeveredCellIndices[sIdx] = newIndex;
+
         if (CellIndexSet.Contains(oldIndex))
         {
             CellIndexSet.Remove(oldIndex);
             CellIndexSet.Add(newIndex);
         }
 
-        // Remap cluster indices
         Clusters.RemapCellIndex(oldIndex, newIndex);
-
-        // Remap global angular constraint indices
         constraints.RemapCellIndex(oldIndex, newIndex);
     }
 
@@ -923,6 +1161,16 @@ public partial class Creature : Node2D
     public bool AreCellsConnected(int idA, int idB)
     {
         return connectedCellPairs.Contains(GetPairKey(idA, idB));
+    }
+    
+    public void RefreshConnectedCellPairs(SpringDataStore springs)
+    {
+        connectedCellPairs.Clear();
+        for (int i = 0; i < SpringIndices.Count; i++)
+        {
+            int s = SpringIndices[i];
+            connectedCellPairs.Add(GetPairKey(springs.CellAIndex[s], springs.CellBIndex[s]));
+        }
     }
 
     private static long GetPairKey(int idA, int idB)
