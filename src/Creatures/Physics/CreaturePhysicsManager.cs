@@ -25,7 +25,7 @@ public partial class CreaturePhysicsManager : Node
 
     public IReadOnlyList<Creature> Creatures => _creatures;
 
-    private int _nextCreatureId = 1; // Unique ID counter
+    private int _nextCreatureId = 1;
 
     // Profiling Metrics
     private readonly Stopwatch _profStopwatch = new Stopwatch();
@@ -48,18 +48,54 @@ public partial class CreaturePhysicsManager : Node
         TileSize = tileSize;
     }
 
+    public int GetNextCreatureId() => _nextCreatureId++;
+
+    public void RegisterCreature(Creature creature)
+    {
+        if (!_creatures.Contains(creature))
+        {
+            _creatures.Add(creature);
+        }
+    }
+
+    public void RemapGlobalSpringIndex(int oldGlobalIdx, int newGlobalIdx)
+    {
+        for (int c = 0; c < _creatures.Count; c++)
+        {
+            int idx = _creatures[c].SpringIndices.IndexOf(oldGlobalIdx);
+            if (idx != -1)
+            {
+                _creatures[c].SpringIndices[idx] = newGlobalIdx;
+                return;
+            }
+        }
+    }
+
+    public void RemapGlobalConstraintIndex(int oldGlobalIdx, int newGlobalIdx)
+    {
+        for (int c = 0; c < _creatures.Count; c++)
+        {
+            int idx = _creatures[c].ConstraintIndices.IndexOf(oldGlobalIdx);
+            if (idx != -1)
+            {
+                _creatures[c].ConstraintIndices[idx] = newGlobalIdx;
+                return;
+            }
+        }
+    }
+
     public void SpawnCreature(Node2D parentNode, Vector2 localPosition)
     {
         var creature = new Creature
         {
-            CreatureId = _nextCreatureId++, // Assign unique ID so collisions distinguish creatures!
+            CreatureId = GetNextCreatureId(),
             Name = $"Creature_{_creatures.Count}",
             CollisionGrid = _spatialGrid,
             Team = Team.Enemy
         };
 
         parentNode.AddChild(creature);
-        _creatures.Add(creature);
+        RegisterCreature(creature);
 
         var dataBus = GetNodeOrNull<SpaceSurvival.UI.CreatureDataBus>("/root/CreatureDataBus");
         Dictionary<Vector2I, CellData> blueprint = null;
@@ -96,8 +132,6 @@ public partial class CreaturePhysicsManager : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        // Clamp delta to a maximum of 1/60th of a second (0.0166ms)
-        // Prevents Godot physics spiral catch-up loops!
         float clampedDelta = Mathf.Min((float)delta, 0.01666f);
         
         if (_creatures.Count == 0 || Grid == null || SDF == null) return;
@@ -138,7 +172,6 @@ public partial class CreaturePhysicsManager : Node
 
         for (int s = 0; s < substeps; s++)
         {
-            // 2a. Steering Input
             for (int c = 0; c < _creatures.Count; c++)
             {
                 var creature = _creatures[c];
@@ -149,18 +182,15 @@ public partial class CreaturePhysicsManager : Node
                 creature.ApplySteeringForces(Cells);
             }
 
-            // 2a-SIMD. Multi-Threaded SIMD Velocity & Position Prediction
             _profStopwatch.Restart();
             PhysicsSIMDKernels.IntegrateAndPredictParallelSIMD(Cells, totalCellCount, subDelta);
             _timePhysicsIntegration += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2b. XPBD Internal Springs & Constraints (MULTI-THREADED + SIMD)
             _profStopwatch.Restart();
             Parallel.For(0, _creatures.Count, c =>
             {
                 var creature = _creatures[c];
 
-                // 1. Radial Distance Springs (Per-Creature Parallel SIMD)
                 PhysicsSIMDKernels.ApplyRadialSpringForcesSIMD(
                     creature.SpringIndices, 
                     Springs, 
@@ -168,7 +198,6 @@ public partial class CreaturePhysicsManager : Node
                     creature.GlobalStiffnessMultiplier, 
                     subDelta);
 
-                // 2. Angular Hinge Constraints (Per-Creature Parallel SIMD)
                 PhysicsSIMDKernels.SolveAngularConstraintsSIMD(
                     creature.ConstraintIndices,
                     Constraints,
@@ -176,7 +205,6 @@ public partial class CreaturePhysicsManager : Node
                     creature.GlobalUnbendMultiplier,
                     subDelta);
 
-                // 3. Ultra-Fast SoA 2D Shape Matching (Trig Hoisting + Precalculated Rest Offsets)
                 if (creature.EnableShapeMatching)
                 {
                     PhysicsSIMDKernels.ApplyShapeMatchingSoA(
@@ -188,7 +216,6 @@ public partial class CreaturePhysicsManager : Node
             });
             _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2c. Inter-Creature Collisions
             _profStopwatch.Restart();
             Parallel.For(0, _allSurfaceCellIndices.Count, indexA =>
             {
@@ -234,8 +261,7 @@ public partial class CreaturePhysicsManager : Node
                                         Cells.Position[cellB] -= correctionB;
                                     }
 
-                                    // --- SPIKE CONTACT DAMAGE ---
-                                    float spikeDamageRate = 8.0f; // Increased from 3.0f for punchy impact damage
+                                    float spikeDamageRate = 8.0f;
 
                                     if (Cells.Type[cellA] == CellType.Spike && Cells.Type[cellB] != CellType.Spike)
                                     {
@@ -259,25 +285,40 @@ public partial class CreaturePhysicsManager : Node
             });
             _timeCollisions += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2d. SDF Environmental Wall Forces
             _profStopwatch.Restart();
             _forceManager.ApplyEnvironmentalForces(Cells, totalCellCount, SDF, Grid, TileSize, 1.0f);
             _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
 
-            // 2e. Velocity Derivation
             PhysicsSIMDKernels.DeriveVelocitySIMD(Cells, totalCellCount, subDelta);
         }
 
-        // --- STEP 3: System Updates & Segmentation ---
+        // --- STEP 3: Debris Rotting Decay & System Updates ---
         _profStopwatch.Restart();
         _systemsManager.UpdateFrameSystems(Cells, Springs, ambientTemperature: 20.0f, clampedDelta);
 
+        // Debris Decay Pass
+        for (int c = 0; c < _creatures.Count; c++)
+        {
+            var creature = _creatures[c];
+            if (creature.IsDebris)
+            {
+                creature.DebrisLifetimeTimer += clampedDelta;
+                float decayDmg = creature.DebrisDecayRate * clampedDelta;
+
+                for (int i = 0; i < creature.CellIndices.Count; i++)
+                {
+                    int cellIdx = creature.CellIndices[i];
+                    Cells.Health[cellIdx] = MathF.Max(0f, Cells.Health[cellIdx] - decayDmg);
+                }
+            }
+        }
+
+        // Cell Destruction & Segmentation Check
         for (int c = _creatures.Count - 1; c >= 0; c--)
         {
             var creature = _creatures[c];
             bool cellDestroyed = false;
 
-            // 1. Main body cells (processed immediately)
             for (int i = creature.CellIndices.Count - 1; i >= 0; i--)
             {
                 int cellIdx = creature.CellIndices[i];
@@ -288,40 +329,25 @@ public partial class CreaturePhysicsManager : Node
                 }
             }
 
-            // 2. Severed debris cells (Throttled max 15 per frame to prevent CPU spikes!)
-            bool severedDestroyed = false;
-            int debrisRemovedThisFrame = 0;
-            int maxDebrisPerFrame = 15;
-
-            for (int i = creature.SeveredCellIndices.Count - 1; i >= 0 && debrisRemovedThisFrame < maxDebrisPerFrame; i--)
-            {
-                int cellIdx = creature.SeveredCellIndices[i];
-                if (Cells.Health[cellIdx] <= 0.001f)
-                {
-                    // Skip pair refresh inside loop
-                    creature.RemoveSeveredCell(cellIdx, Cells, Springs, Constraints, Creatures, skipPairRefresh: true);
-                    severedDestroyed = true;
-                    debrisRemovedThisFrame++;
-                }
-            }
-
-            // Refresh pairs ONCE after batch debris removal
-            if (severedDestroyed)
-            {
-                creature.RefreshConnectedCellPairs(Springs);
-            }
-
             if (cellDestroyed)
             {
-                creature.CombatRegrowthTimer = 0f;
-                creature.CheckAndHandleSegmentation(Cells, Springs, Creatures);
+                if (!creature.IsDebris)
+                {
+                    creature.CombatRegrowthTimer = 0f;
+                }
+
+                // Both living creatures AND debris chunks check for secondary segmentation!
+                creature.CheckAndHandleSegmentation(Cells, Springs, Constraints, this);
                 creature.RecalculateSurfaceFlags(Cells);
                 creature.RecalculateLocalCurls(Cells);
             }
 
-            creature.RegrowBlueprintCells(Cells, Springs, clampedDelta);
+            if (!creature.IsDebris)
+            {
+                creature.RegrowBlueprintCells(Cells, Springs, clampedDelta);
+            }
 
-            if (creature.CellIndices.Count == 0 && creature.SeveredCellIndices.Count == 0)
+            if (creature.CellIndices.Count == 0)
             {
                 creature.QueueFree();
                 _creatures.RemoveAt(c);
@@ -341,7 +367,7 @@ public partial class CreaturePhysicsManager : Node
         if (shouldReport)
         {
             _profTimer = 0f;
-            GD.Print($"=== FULLY MULTI-THREADED XPBD SoA ({_creatures.Count} Creatures | {totalCellCount} Cells) ===");
+            GD.Print($"=== SOFT-BODY PHYSICS ({_creatures.Count} Creatures/Debris | {totalCellCount} Cells) ===");
             GD.Print($"1. Setup & Steering    : {_timeGridClear:F2} ms");
             GD.Print($"2. XPBD Radial Springs : {_timeSprings:F2} ms");
             GD.Print($"3. Inter-Collisions    : {_timeCollisions:F2} ms");

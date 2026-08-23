@@ -43,19 +43,20 @@ public partial class Creature : Node2D
     [ExportGroup("Shape Matching Tuning")]
     [Export]
     public bool EnableShapeMatching { get; set; } = true;
-
-    /// <summary>
-    /// Shape matching compliance weight. 
-    /// 0.05 = Soft & fluid | 0.15 = Firm & responsive | 0.40+ = Highly rigid
-    /// </summary>
+    
     [Export]
-    public float ShapeMatchingWeight { get; set; } = 0.4f;
+    public float ShapeMatchingWeight { get; set; } = 0.5f;
 
     [ExportGroup("Regrowth System")]
     [Export]
-    public float BlueprintRegrowthDelay { get; set; } = 10.0f;
+    public float BlueprintRegrowthDelay { get; set; } = 15.0f;
 
     public float CombatRegrowthTimer { get; set; } = 0f;
+
+    [ExportGroup("Debris & Rot System")]
+    [Export] public bool IsDebris { get; set; } = false;
+    [Export] public float DebrisDecayRate { get; set; } = 0.06f; // Health lost per second
+    [Export] public float DebrisLifetimeTimer { get; set; } = 0f;
 
     [ExportGroup("Player")]
     [Export]
@@ -78,8 +79,6 @@ public partial class Creature : Node2D
     // --- SoA Index Containers ---
     public int CreatureId { get; set; }
     public List<int> CellIndices { get; } = new();
-    public List<int> SeveredCellIndices { get; } = new();
-
     public HashSet<int> CellIndexSet { get; } = new();
     public List<int> SpringIndices { get; } = new();
     public List<int> ConstraintIndices { get; } = new();
@@ -115,7 +114,7 @@ public partial class Creature : Node2D
         SetupMultiMesh();
     }
 
-    private void SetupMultiMesh()
+    public void SetupMultiMesh()
     {
         if (multiMeshInstance != null) return;
 
@@ -152,8 +151,7 @@ public partial class Creature : Node2D
             UseColors = true,
             Mesh = new QuadMesh { Size = new Vector2(1f, 1f) },
 
-            // DISABLES INCORRECT FRUSTUM CULLING!
-            // Tells Godot this MultiMesh covers a large world region so it never vanishes off-screen.
+            // Custom AABB covers large area so MultiMesh doesn't get frustum culled
             CustomAabb = new Aabb(new Vector3(-100000f, -100000f, -100000f), new Vector3(200000f, 200000f, 200000f)),
 
             InstanceCount = 0
@@ -194,13 +192,11 @@ public partial class Creature : Node2D
             new(1, -1), new(-1, 1)
         };
 
-        // Rent zero-allocation temporary buffers from .NET ArrayPool
         Vector2[] rawCurls = ArrayPool<Vector2>.Shared.Rent(count);
         Vector2[] smoothedCurls = ArrayPool<Vector2>.Shared.Rent(count);
 
         try
         {
-            // 1. Calculate open-sides curl vectors based on CURRENT surviving hex positions
             for (int i = 0; i < count; i++)
             {
                 int cellIdx = CellIndices[i];
@@ -227,7 +223,6 @@ public partial class Creature : Node2D
                 }
             }
 
-            // 2. Smooth / propagate to interior cells
             int passes = 2;
             for (int pass = 0; pass < passes; pass++)
             {
@@ -255,7 +250,6 @@ public partial class Creature : Node2D
                 Array.Copy(smoothedCurls, rawCurls, count);
             }
 
-            // 3. Store directly into CellDataStore!
             for (int i = 0; i < count; i++)
             {
                 int cellIdx = CellIndices[i];
@@ -321,7 +315,6 @@ public partial class Creature : Node2D
     {
         if (CellIndices.Count == 0) return;
 
-        // Derive orientation purely from physical neighbor layout (no kinematic angle overrides)
         for (int i = 0; i < CellIndices.Count; i++)
         {
             int idx = CellIndices[i];
@@ -355,7 +348,6 @@ public partial class Creature : Node2D
             }
         }
 
-        // Update global unified angle for camera tracking based on average forward vector
         Vector2 avgFacing = Vector2.Zero;
         for (int i = 0; i < CellIndices.Count; i++)
         {
@@ -370,16 +362,14 @@ public partial class Creature : Node2D
 
     public void ApplySteeringForces(CellDataStore cells)
     {
-        if (CellIndices.Count == 0) return;
+        if (CellIndices.Count == 0 || IsDebris) return;
 
-        float turnInput = CurrentTurnInput; // -1.0 to +1.0
-        float thrustInput = CurrentThrustInput; // 0.0 to 1.0
+        float turnInput = CurrentTurnInput;
+        float thrustInput = CurrentThrustInput;
 
-        // Length factor: longer creatures generate baseline forward propulsion while flexing/turning
         float lengthFactor = Mathf.Clamp(CellIndices.Count / 25.0f, 0.2f, 1.2f);
         float turnDrivenThrust = Mathf.Abs(turnInput) * 0.40f * lengthFactor;
 
-        // Use whichever thrust is higher (player pressing W OR turning forward momentum)
         float effectiveThrust = Mathf.Max(thrustInput, turnDrivenThrust);
 
         for (int i = 0; i < CellIndices.Count; i++)
@@ -389,7 +379,6 @@ public partial class Creature : Node2D
 
             CellTypeProperties props = CellProperties.Properties[cells.Type[idx]];
 
-            // 1. Forward Thrust (Coupled to turning + length)
             if (effectiveThrust > 0f)
             {
                 float swimForce = props.SwimSpeed * GlobalSwimSpeedMultiplier * effectiveThrust;
@@ -397,10 +386,9 @@ public partial class Creature : Node2D
                 cells.Acceleration[idx] += thrustForce * cells.InvMass[idx];
             }
 
-            // 2. Local Curl Turning Force directly from CellDataStore
             if (Mathf.Abs(turnInput) > 0.01f)
             {
-                Vector2 localCurl = cells.LocalCurl[idx]; // Direct SoA array access!
+                Vector2 localCurl = cells.LocalCurl[idx];
                 if (localCurl.LengthSquared() > 0.0001f)
                 {
                     float rotAngle = cells.Orientation[idx].Angle() + Mathf.Pi / 2f;
@@ -418,7 +406,7 @@ public partial class Creature : Node2D
 
     public void ProcessPlayerWASDInput(CellDataStore cells)
     {
-        if (!IsPlayerControlled) return;
+        if (!IsPlayerControlled || IsDebris) return;
 
         float thrust = 0f;
         if (Input.IsKeyPressed(Key.W)) thrust += 1.0f;
@@ -431,7 +419,7 @@ public partial class Creature : Node2D
         CurrentThrustInput = Mathf.Clamp(thrust, 0f, 1f);
         CurrentTurnInput = Mathf.Clamp(turn, -1f, 1f);
     }
-    
+
     public void UpdateNeighborCache(CellDataStore cells)
     {
         Vector2I[] hexNeighborDirections =
@@ -470,7 +458,7 @@ public partial class Creature : Node2D
 
     public void RegrowBlueprintCells(CellDataStore cells, SpringDataStore springs, float delta)
     {
-        if (OriginalBlueprint == null || OriginalBlueprint.Count == 0) return;
+        if (IsDebris || OriginalBlueprint == null || OriginalBlueprint.Count == 0) return;
         if (CellIndices.Count >= OriginalBlueprint.Count) return;
 
         CombatRegrowthTimer += delta;
@@ -506,10 +494,8 @@ public partial class Creature : Node2D
                         OriginalBlueprint.TryGetValue(neighborHex, out var cellData))
                     {
                         CellTypeProperties props = CellProperties.Properties[cellData.Type];
-
                         Vector2 blueprintPos = HexGrid.HexToWorld(cellData.HexPosition) - BlueprintCenter;
 
-                        // NOTCH CENTERING: Average predicted spawn positions across ALL existing adjacent neighbors
                         Vector2 spawnPosSum = Vector2.Zero;
                         int validNeighborCount = 0;
 
@@ -586,8 +572,7 @@ public partial class Creature : Node2D
             existingCellMap[cells.HexPosition[idx]] = idx;
         }
 
-        // 2. FULL MATURITY (1.0) for tight, instant spring binding
-        float regrownMaturity = 1.0f; 
+        float regrownMaturity = 1.0f;
         Vector2I newHex = cells.HexPosition[newCellIdx];
 
         foreach (var dir in hexNeighborDirections)
@@ -645,7 +630,7 @@ public partial class Creature : Node2D
             cells.IsSurfaceCell[idx] = isRing2;
         }
     }
-    
+
     public void RebuildClusters(CellDataStore cells)
     {
         Clusters.Clear();
@@ -667,7 +652,6 @@ public partial class Creature : Node2D
 
         var clusteredCells = new HashSet<int>();
 
-        // 1. Generate staggered hex clusters
         for (int i = 0; i < CellIndices.Count; i++)
         {
             int idx = CellIndices[i];
@@ -691,7 +675,6 @@ public partial class Creature : Node2D
             }
         }
 
-        // 2. Orphan sweep so all regrown cells are covered
         for (int i = 0; i < CellIndices.Count; i++)
         {
             int idx = CellIndices[i];
@@ -716,7 +699,15 @@ public partial class Creature : Node2D
         }
     }
 
-    public void CheckAndHandleSegmentation(CellDataStore cells, SpringDataStore springs, IReadOnlyList<Creature> allCreatures = null)
+    /// <summary>
+    /// Detects structural cuts and creates independent Debris Creature nodes for severed soft-body chunks.
+    /// Internal springs within severed islands remain intact!
+    /// </summary>
+    public void CheckAndHandleSegmentation(
+        CellDataStore cells, 
+        SpringDataStore springs, 
+        ConstraintDataStore constraints,
+        CreaturePhysicsManager physicsManager)
     {
         if (CellIndices.Count == 0) return;
 
@@ -726,7 +717,7 @@ public partial class Creature : Node2D
         for (int i = 0; i < CellIndices.Count; i++)
         {
             int startIdx = CellIndices[i];
-            if (visited.Contains(startIdx) || cells.IsSevered[startIdx]) continue;
+            if (visited.Contains(startIdx)) continue;
 
             var island = new List<int>();
             var queue = new Queue<int>();
@@ -738,7 +729,6 @@ public partial class Creature : Node2D
                 int current = queue.Dequeue();
                 island.Add(current);
 
-                // Fast O(1) Neighbor Traversal using 1st-ring neighbor cache + pair lookup
                 int neighborBase = current * 6;
                 int neighborCount = cells.NeighborCount[current];
 
@@ -748,8 +738,7 @@ public partial class Creature : Node2D
 
                     if (!visited.Contains(neighbor) && 
                         CellIndexSet.Contains(neighbor) && 
-                        !cells.IsSevered[neighbor] && 
-                        AreCellsConnected(current, neighbor)) // O(1) HashSet lookup!
+                        AreCellsConnected(current, neighbor))
                     {
                         visited.Add(neighbor);
                         queue.Enqueue(neighbor);
@@ -761,7 +750,7 @@ public partial class Creature : Node2D
 
         if (islands.Count <= 1) return;
 
-        // Find Main Body island
+        // Determine Main Body Island
         List<int> mainIsland = null!;
         int maxScore = -1;
 
@@ -781,44 +770,124 @@ public partial class Creature : Node2D
             }
         }
 
-        var mainSet = new HashSet<int>(mainIsland);
+        Node parentNode = GetParent();
 
-        var severedCells = new List<int>();
-        for (int i = 0; i < CellIndices.Count; i++)
+        // Convert each severed island into an independent soft-body Debris Creature
+        foreach (var island in islands)
         {
-            int idx = CellIndices[i];
-            if (!mainSet.Contains(idx))
+            if (island == mainIsland) continue;
+
+            var islandCellSet = new HashSet<int>(island);
+
+            var debris = new Creature
             {
-                severedCells.Add(idx);
+                CreatureId = physicsManager.GetNextCreatureId(),
+                Name = $"DebrisChunk_{physicsManager.Creatures.Count}",
+                CollisionGrid = CollisionGrid,
+                Team = Team.Neutral,
+                IsDebris = true,
+                GlobalMassMultiplier = GlobalMassMultiplier,
+                GlobalRadiusMultiplier = GlobalRadiusMultiplier,
+                GlobalStiffnessMultiplier = GlobalStiffnessMultiplier,
+                GlobalUnbendMultiplier = GlobalUnbendMultiplier,
+                ShapeMatchingWeight = ShapeMatchingWeight
+            };
+
+            if (parentNode != null)
+            {
+                parentNode.AddChild(debris);
             }
-        }
+            physicsManager.RegisterCreature(debris);
 
-        foreach (int severedIdx in severedCells)
-        {
-            CellIndices.Remove(severedIdx);
-            CellIndexSet.Remove(severedIdx);
+            // 1. Transfer Cell Indices
+            for (int i = 0; i < island.Count; i++)
+            {
+                int cellIdx = island[i];
 
-            cells.IsSevered[severedIdx] = true;
-            SeveredCellIndices.Add(severedIdx);
+                CellIndices.Remove(cellIdx);
+                CellIndexSet.Remove(cellIdx);
 
+                debris.CellIndices.Add(cellIdx);
+                debris.CellIndexSet.Add(cellIdx);
+
+                cells.ParentCreatureId[cellIdx] = debris.CreatureId;
+                cells.IsSevered[cellIdx] = false;
+            }
+
+            // 2. Partition Springs (Keep internal springs, cut boundary springs)
             for (int s = SpringIndices.Count - 1; s >= 0; s--)
             {
                 int springIdx = SpringIndices[s];
-                if (springs.CellAIndex[springIdx] == severedIdx || springs.CellBIndex[springIdx] == severedIdx)
+                int cellA = springs.CellAIndex[springIdx];
+                int cellB = springs.CellBIndex[springIdx];
+
+                bool aInIsland = islandCellSet.Contains(cellA);
+                bool bInIsland = islandCellSet.Contains(cellB);
+
+                if (aInIsland && bInIsland)
                 {
+                    // Internal island spring -> Transfer to debris
+                    debris.SpringIndices.Add(springIdx);
+                    SpringIndices.RemoveAt(s);
+                }
+                else if (aInIsland || bInIsland)
+                {
+                    // Boundary spring crossing cut line -> Destroy
                     int lastSpringGlobalIdx = springs.Count - 1;
                     springs.RemoveSpringAtSwapPop(springIdx);
 
                     if (springIdx != lastSpringGlobalIdx)
                     {
-                        RemapGlobalSpringIndex(lastSpringGlobalIdx, springIdx, allCreatures);
+                        physicsManager.RemapGlobalSpringIndex(lastSpringGlobalIdx, springIdx);
                     }
 
                     SpringIndices.RemoveAt(s);
                 }
             }
+
+            // 3. Partition Constraints
+            for (int c = ConstraintIndices.Count - 1; c >= 0; c--)
+            {
+                int constraintIdx = ConstraintIndices[c];
+                int cellA = constraints.CellAIndex[constraintIdx];
+                int cellB = constraints.CellBIndex[constraintIdx];
+                int cellC = constraints.CellCIndex[constraintIdx];
+
+                bool aIn = islandCellSet.Contains(cellA);
+                bool bIn = islandCellSet.Contains(cellB);
+                bool cIn = islandCellSet.Contains(cellC);
+
+                if (aIn && bIn && cIn)
+                {
+                    // Internal constraint -> Transfer
+                    debris.ConstraintIndices.Add(constraintIdx);
+                    ConstraintIndices.RemoveAt(c);
+                }
+                else if (aIn || bIn || cIn)
+                {
+                    // Cut constraint -> Destroy
+                    int lastConstraintGlobalIdx = constraints.Count - 1;
+                    constraints.RemoveConstraintAtSwapPop(constraintIdx);
+
+                    if (constraintIdx != lastConstraintGlobalIdx)
+                    {
+                        physicsManager.RemapGlobalConstraintIndex(lastConstraintGlobalIdx, constraintIdx);
+                    }
+
+                    ConstraintIndices.RemoveAt(c);
+                }
+            }
+
+            // 4. Initialize Debris Creature Systems & MultiMesh
+            debris.RefreshConnectedCellPairs(springs);
+            debris.RecalculateSurfaceFlags(cells);
+            debris.RecalculateLocalCurls(cells);
+            debris.RebuildClusters(cells);
+            debris.SetupMultiMesh();
+            debris.UpdateRenderInstances(cells);
         }
 
+        // Refresh Main Body
         RebuildClusters(cells);
         RecalculateSurfaceFlags(cells);
         RefreshConnectedCellPairs(springs);
@@ -829,7 +898,7 @@ public partial class Creature : Node2D
         if (multiMeshInstance == null || multiMeshInstance.Multimesh == null) return;
         var mm = multiMeshInstance.Multimesh;
 
-        int totalCount = CellIndices.Count + SeveredCellIndices.Count;
+        int totalCount = CellIndices.Count;
         if (totalCount == 0)
         {
             mm.InstanceCount = 0;
@@ -841,62 +910,38 @@ public partial class Creature : Node2D
             mm.InstanceCount = totalCount;
         }
 
-        // 12 floats per instance (Transform2D + Color)
         int floatsPerInstance = 12;
         int requiredBufferSize = totalCount * floatsPerInstance;
 
-        // Must be EXACT length for Godot's MultimeshSetBuffer check
         if (_multimeshBuffer.Length != requiredBufferSize)
         {
             _multimeshBuffer = new float[requiredBufferSize];
         }
 
-        // 1. Main Body Cells (Direct World Positions!)
+        Color rotColor = new Color(0.22f, 0.20f, 0.18f, 0.85f);
+
         for (int i = 0; i < CellIndices.Count; i++)
         {
             int idx = CellIndices[i];
             int offset = i * floatsPerInstance;
 
-            Vector2 worldPos = cells.Position[idx]; // Direct world position!
+            Vector2 worldPos = cells.Position[idx];
             float diameter = cells.Radius[idx] * 2.0f;
 
             Color baseColor = CellProperties.Properties[cells.Type[idx]].DrawColor;
             float health = cells.Health[idx];
-            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * health, baseColor.V * (0.3f + 0.7f * health),
-                baseColor.A);
+
+            if (IsDebris)
+            {
+                // Darken & decay debris visual rendering over time
+                baseColor = baseColor.Lerp(rotColor, 1.0f - health);
+            }
+
+            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * health, baseColor.V * (0.3f + 0.7f * health), baseColor.A);
 
             float heatFactor = Mathf.Clamp((cells.Temperature[idx] - 40f) / 120f, 0f, 1f);
             Color heatGlowColor = new Color(1.0f, 0.3f, 0.05f);
             Color finalColor = healthColor.Lerp(heatGlowColor, heatFactor * 0.85f);
-
-            // Transform2D row-major float layout: (x.x, y.x, pad, origin.x, x.y, y.y, pad, origin.y)
-            _multimeshBuffer[offset + 0] = diameter; // x.x
-            _multimeshBuffer[offset + 1] = 0f; // y.x
-            _multimeshBuffer[offset + 2] = 0f; // pad
-            _multimeshBuffer[offset + 3] = worldPos.X; // origin.x
-
-            _multimeshBuffer[offset + 4] = 0f; // x.y
-            _multimeshBuffer[offset + 5] = diameter; // y.y
-            _multimeshBuffer[offset + 6] = 0f; // pad
-            _multimeshBuffer[offset + 7] = worldPos.Y; // origin.y
-
-            // Color (R, G, B, A)
-            _multimeshBuffer[offset + 8] = finalColor.R;
-            _multimeshBuffer[offset + 9] = finalColor.G;
-            _multimeshBuffer[offset + 10] = finalColor.B;
-            _multimeshBuffer[offset + 11] = finalColor.A;
-        }
-
-        // 2. Severed Decaying Cells (Direct World Positions!)
-        int mainCellCount = CellIndices.Count;
-        for (int i = 0; i < SeveredCellIndices.Count; i++)
-        {
-            int idx = SeveredCellIndices[i];
-            int offset = (mainCellCount + i) * floatsPerInstance;
-
-            Vector2 worldPos = cells.Position[idx];
-            float diameter = cells.Radius[idx] * 2.0f;
-            Color darkGrey = new Color(0.18f, 0.18f, 0.18f, cells.Health[idx]);
 
             _multimeshBuffer[offset + 0] = diameter;
             _multimeshBuffer[offset + 1] = 0f;
@@ -908,13 +953,12 @@ public partial class Creature : Node2D
             _multimeshBuffer[offset + 6] = 0f;
             _multimeshBuffer[offset + 7] = worldPos.Y;
 
-            _multimeshBuffer[offset + 8] = darkGrey.R;
-            _multimeshBuffer[offset + 9] = darkGrey.G;
-            _multimeshBuffer[offset + 10] = darkGrey.B;
-            _multimeshBuffer[offset + 11] = darkGrey.A;
+            _multimeshBuffer[offset + 8] = finalColor.R;
+            _multimeshBuffer[offset + 9] = finalColor.G;
+            _multimeshBuffer[offset + 10] = finalColor.B;
+            _multimeshBuffer[offset + 11] = finalColor.A;
         }
 
-        // 3. Send exact packed float buffer to GPU in 1 C++ interop call
         RenderingServer.MultimeshSetBuffer(mm.GetRid(), _multimeshBuffer);
 
         if (DebugDrawCellOrientations || DebugDrawRadialSprings)
@@ -924,89 +968,12 @@ public partial class Creature : Node2D
     }
 
     public void RemoveCell(int cellIndex, CellDataStore cells, SpringDataStore springs,
-    ConstraintDataStore constraints, IReadOnlyList<Creature> allCreatures = null)
+        ConstraintDataStore constraints, IReadOnlyList<Creature> allCreatures = null)
     {
         CellIndices.Remove(cellIndex);
         CellIndexSet.Remove(cellIndex);
 
         Clusters.RemoveInvalidClusters(CellIndexSet);
-
-        for (int i = SpringIndices.Count - 1; i >= 0; i--)
-        {
-            int g = SpringIndices[i];
-            if (springs.CellAIndex[g] == cellIndex || springs.CellBIndex[g] == cellIndex)
-            {
-                int lastSpringGlobalIdx = springs.Count - 1;
-                springs.RemoveSpringAtSwapPop(g);
-
-                if (g != lastSpringGlobalIdx)
-                {
-                    RemapGlobalSpringIndex(lastSpringGlobalIdx, g, allCreatures);
-                }
-
-                SpringIndices.RemoveAt(i);
-            }
-        }
-
-        for (int i = ConstraintIndices.Count - 1; i >= 0; i--)
-        {
-            int g = ConstraintIndices[i];
-            if (constraints.CellAIndex[g] == cellIndex || constraints.CellBIndex[g] == cellIndex ||
-                constraints.CellCIndex[g] == cellIndex)
-            {
-                int lastConstraintGlobalIdx = constraints.Count - 1;
-                constraints.RemoveConstraintAtSwapPop(g);
-
-                if (g != lastConstraintGlobalIdx)
-                {
-                    ConstraintIndices.RemoveAt(i);
-                }
-                else
-                {
-                    ConstraintIndices.RemoveAt(i);
-                }
-            }
-        }
-
-        int lastMovedIndex = cells.RemoveAtSwapPop(cellIndex);
-
-        if (cellIndex != lastMovedIndex && lastMovedIndex > 0)
-        {
-            cells.RemapCellIndex(lastMovedIndex, cellIndex);
-            springs.RemapCellIndex(lastMovedIndex, cellIndex);
-
-            int movedCellOwnerId = cells.ParentCreatureId[cellIndex];
-            Creature owner = this;
-
-            if (movedCellOwnerId != CreatureId && allCreatures != null)
-            {
-                for (int c = 0; c < allCreatures.Count; c++)
-                {
-                    if (allCreatures[c].CreatureId == movedCellOwnerId)
-                    {
-                        owner = allCreatures[c];
-                        break;
-                    }
-                }
-            }
-
-            owner.RemapCellIndex(lastMovedIndex, cellIndex, constraints);
-
-            // If the moved cell belonged to another creature, refresh that creature too
-            if (owner != this)
-            {
-                owner.RefreshConnectedCellPairs(springs);
-            }
-        }
-
-        // ALWAYS refresh THIS creature's connected cell pairs after cell/spring removal!
-        RefreshConnectedCellPairs(springs);
-    }
-    
-    public void RemoveSeveredCell(int cellIndex, CellDataStore cells, SpringDataStore springs,
-    ConstraintDataStore constraints, IReadOnlyList<Creature> allCreatures = null, bool skipPairRefresh = false)
-    {
-        SeveredCellIndices.Remove(cellIndex);
 
         for (int i = SpringIndices.Count - 1; i >= 0; i--)
         {
@@ -1067,19 +1034,16 @@ public partial class Creature : Node2D
 
             owner.RemapCellIndex(lastMovedIndex, cellIndex, constraints);
 
-            if (owner != this && !skipPairRefresh)
+            if (owner != this)
             {
                 owner.RefreshConnectedCellPairs(springs);
             }
         }
 
-        if (!skipPairRefresh)
-        {
-            RefreshConnectedCellPairs(springs);
-        }
+        RefreshConnectedCellPairs(springs);
     }
-    
-    private void RemapGlobalConstraintIndex(int oldGlobalIdx, int newGlobalIdx, IReadOnlyList<Creature> allCreatures)
+
+    public void RemapGlobalConstraintIndex(int oldGlobalIdx, int newGlobalIdx, IReadOnlyList<Creature> allCreatures)
     {
         int idx = ConstraintIndices.IndexOf(oldGlobalIdx);
         if (idx != -1)
@@ -1105,8 +1069,8 @@ public partial class Creature : Node2D
             }
         }
     }
-    
-    private void RemapGlobalSpringIndex(int oldGlobalIdx, int newGlobalIdx, IReadOnlyList<Creature> allCreatures)
+
+    public void RemapGlobalSpringIndex(int oldGlobalIdx, int newGlobalIdx, IReadOnlyList<Creature> allCreatures)
     {
         int idx = SpringIndices.IndexOf(oldGlobalIdx);
         if (idx != -1)
@@ -1137,9 +1101,6 @@ public partial class Creature : Node2D
     {
         int idx = CellIndices.IndexOf(oldIndex);
         if (idx != -1) CellIndices[idx] = newIndex;
-
-        int sIdx = SeveredCellIndices.IndexOf(oldIndex);
-        if (sIdx != -1) SeveredCellIndices[sIdx] = newIndex;
 
         if (CellIndexSet.Contains(oldIndex))
         {
@@ -1177,7 +1138,7 @@ public partial class Creature : Node2D
     {
         return connectedCellPairs.Contains(GetPairKey(idA, idB));
     }
-    
+
     public void RefreshConnectedCellPairs(SpringDataStore springs)
     {
         connectedCellPairs.Clear();
@@ -1202,7 +1163,7 @@ public partial class Creature : Node2D
         if (parentManager != null && CellIndices.Count > 0)
         {
             Vector2 com = GetCenterOfMass(parentManager.Cells);
-            GlobalPosition = com; // Keep Creature Node2D centered on its physical Center of Mass
+            GlobalPosition = com;
 
             if (_isPlayerControlled && _playerCamera != null)
             {
@@ -1210,7 +1171,6 @@ public partial class Creature : Node2D
             }
         }
 
-        // Trigger redraw when debug toggles are active OR on the exact frame they turn OFF (to clear canvas)
         if (DebugDrawRadialSprings || DebugDrawCellOrientations || _prevDebugSprings || _prevDebugOrientations)
         {
             QueueRedraw();
@@ -1255,7 +1215,6 @@ public partial class Creature : Node2D
         var cells = parentManager.Cells;
         var springs = parentManager.Springs;
 
-        // 1. Debug Draw Radial Springs
         if (DebugDrawRadialSprings)
         {
             for (int i = 0; i < SpringIndices.Count; i++)
@@ -1276,25 +1235,23 @@ public partial class Creature : Node2D
                 Color springColor;
                 if (Mathf.Abs(strain) < 0.03f)
                 {
-                    springColor = new Color(0f, 1f, 0f, 0.6f); // Green = Resting
+                    springColor = new Color(0f, 1f, 0f, 0.6f);
                 }
                 else if (strain > 0f)
                 {
                     float t = Mathf.Clamp(strain / 0.20f, 0f, 1f);
-                    springColor = new Color(0f, 1f, 0f, 0.6f).Lerp(new Color(0f, 0.4f, 1f, 0.9f), t); // Blue = Tension
+                    springColor = new Color(0f, 1f, 0f, 0.6f).Lerp(new Color(0f, 0.4f, 1f, 0.9f), t);
                 }
                 else
                 {
                     float t = Mathf.Clamp(-strain / 0.20f, 0f, 1f);
-                    springColor =
-                        new Color(0f, 1f, 0f, 0.6f).Lerp(new Color(1f, 0.1f, 0.1f, 0.9f), t); // Red = Compression
+                    springColor = new Color(0f, 1f, 0f, 0.6f).Lerp(new Color(1f, 0.1f, 0.1f, 0.9f), t);
                 }
 
                 DrawLine(posA, posB, springColor, 1.5f);
             }
         }
 
-        // 2. Debug Draw Cell Orientations
         if (DebugDrawCellOrientations)
         {
             for (int i = 0; i < CellIndices.Count; i++)
