@@ -21,7 +21,7 @@ public class CellDataStore
     public bool[] IsSurfaceCell;
     public bool[] IsSevered;
 
-    // --- WARM SYSTEMS (60 Hz Frame Loop) ---
+    // --- WARM SYSTEMS (120 Hz Frame Loop) ---
     public float[] Health;
     public float[] Temperature;
     public float[] Voltage;

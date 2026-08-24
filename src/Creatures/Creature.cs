@@ -39,7 +39,7 @@ public partial class Creature : Node2D
     [Export] public float ShapeMatchingWeight { get; set; } = 0.4f;
 
     [ExportGroup("Regrowth System")]
-    [Export] public float BlueprintRegrowthDelay { get; set; } = 10.0f;
+    [Export] public float BlueprintRegrowthDelay { get; set; } = 3.0f;
     public float CombatRegrowthTimer { get; set; } = 0f;
 
     [ExportGroup("Debris & Rot System")]
@@ -204,9 +204,11 @@ public partial class Creature : Node2D
             for (int i = 0; i < CellIndices.Count; i++)
             {
                 int idx = CellIndices[i];
-                if (cells.Type[idx] == CellType.AbilityTrigger)
+                CellTypeProperties props = CellProperties.Properties[cells.Type[idx]];
+
+                if (props.VoltageGenerationRate > 0f)
                 {
-                    cells.Voltage[idx] = Mathf.Min(cells.Voltage[idx] + 800.0f * delta, 100.0f);
+                    cells.Voltage[idx] = Mathf.Min(cells.Voltage[idx] + props.VoltageGenerationRate * delta, props.MaxVoltage);
                 }
             }
         }
@@ -444,15 +446,17 @@ public partial class Creature : Node2D
 
                 if (cells.Type[idx] != CellType.HeatPump) continue;
 
-                float excessTemp = cells.Temperature[idx] - 20.0f;
-
-                if (excessTemp > 5.0f)
+                float volt = cells.Voltage[idx];
+                if (volt > 0.1f)
                 {
                     Vector2 localPos = ToLocal(cells.Position[idx]);
-                    // Re-scaled radius matching ProcessRadiatedHeatAoE
-                    float heatRadius = Mathf.Clamp(20.0f + (excessTemp * 0.5f), 20.0f, 80.0f);
+                    CellTypeProperties props = CellProperties.Properties[cells.Type[idx]];
 
-                    float intensity = Mathf.Clamp(excessTemp / 150.0f, 0.20f, 0.70f);
+                    // Visual radius driven smoothly by Voltage ratio (0.0 to 1.0)
+                    float voltRatio = Mathf.Clamp(volt / props.MaxVoltage, 0.0f, 1.0f);
+                    float heatRadius = Mathf.Lerp(20.0f, 120.0f, voltRatio);
+
+                    float intensity = Mathf.Clamp(voltRatio, 0.20f, 0.80f);
                     Color auraColor = new Color(1.0f, 0.35f, 0.05f, intensity * 0.25f);
                     Color ringColor = new Color(1.0f, 0.50f, 0.10f, intensity * 0.75f);
 
