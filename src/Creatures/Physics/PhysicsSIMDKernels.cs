@@ -43,7 +43,7 @@ public static class PhysicsSIMDKernels
         Span<float> accel = cells.Acceleration.AsFloatSpan(cells.Count);
 
         Vector256<float> vSubDelta = Vector256.Create(subDelta);
-        Vector256<float> vDamp = Vector256.Create(0.997f); // Damping Adjustment
+        Vector256<float> vDamp = Vector256.Create(0.998f); // Fluid atmospheric drag
         Vector256<float> vZero = Vector256<float>.Zero;
 
         for (int i = 0; i < simdEnd; i += vectorSize)
@@ -60,7 +60,7 @@ public static class PhysicsSIMDKernels
             // Acceleration = 0
             vZero.StoreUnsafe(ref accel[idx]);
 
-            // Velocity *= 0.999f
+            // Velocity *= 0.998f
             vVel = Vector256.Multiply(vVel, vDamp);
             vVel.StoreUnsafe(ref vel[idx]);
 
@@ -79,7 +79,7 @@ public static class PhysicsSIMDKernels
 
             cells.Velocity[i] += cells.Acceleration[i] * subDelta;
             cells.Acceleration[i] = Godot.Vector2.Zero;
-            cells.Velocity[i] *= 0.999f;
+            cells.Velocity[i] *= 0.998f;
 
             cells.PreviousPosition[i] = cells.Position[i];
             cells.Position[i] += cells.Velocity[i] * subDelta;
@@ -139,11 +139,13 @@ public static class PhysicsSIMDKernels
         float globalStiffMult = MathF.Max(globalStiffnessMult, 0.0001f);
         Vector128<float> vDt2 = Vector128.Create(dt2);
 
-        // --- IMPULSE CLAMPING THRESHOLDS ---
-        // Prevents physics explosions when cells are violently crushed or stretched
-        float maxImpulseVal = 500.0f; // Tweak this value if needed (e.g. 300 to 1000)
-        Vector128<float> vMaxImpulse = Vector128.Create(maxImpulseVal);
-        Vector128<float> vMinImpulse = Vector128.Create(-maxImpulseVal);
+        // --- ASYMMETRIC IMPULSE CLAMPING ---
+        // Compression (+500): Prevents explosions when crushed
+        // Tension (-3000): Allows high forces so long tails pull smoothly
+        float maxCrushImpulse = 500.0f;
+        float maxStretchImpulse = -3000.0f;
+        Vector128<float> vMaxImpulse = Vector128.Create(maxCrushImpulse);
+        Vector128<float> vMinImpulse = Vector128.Create(maxStretchImpulse);
 
         int simdEnd = count - (count % 4);
 
@@ -202,7 +204,7 @@ public static class PhysicsSIMDKernels
             Vector128<float> vDeltaLambda =
                 Vector128.Divide(Vector128.Negate(vConstraintC), Vector128.Add(vWSum, vAlphaTilde));
 
-            // --- SIMD IMPULSE CLAMP ---
+            // --- ASYMMETRIC IMPULSE CLAMP ---
             vDeltaLambda = Vector128.Min(Vector128.Max(vDeltaLambda, vMinImpulse), vMaxImpulse);
 
             Vector128<float> vImpulseX = Vector128.Multiply(Vector128.Divide(vAxisX, vSafeLength), vDeltaLambda);
@@ -256,7 +258,7 @@ public static class PhysicsSIMDKernels
 
             float deltaLambda = (-constraintC) / (wSum + alphaTilde);
 
-            deltaLambda = Math.Clamp(deltaLambda, -maxImpulseVal, maxImpulseVal);
+            deltaLambda = Math.Clamp(deltaLambda, maxStretchImpulse, maxCrushImpulse);
 
             Godot.Vector2 impulse = n * deltaLambda;
 
@@ -266,11 +268,109 @@ public static class PhysicsSIMDKernels
     }
 
     /// <summary>
-    /// Per-Creature 4-Lane SIMD XPBD Angular Hinge Solver:
-    /// Solves a creature's angular constraints (A - B - C triples) 4 at a time using Vector128 SIMD.
-    /// All polynomial math (gradients, weights, XPBD lambda) is vectorized; the only scalar work
-    /// is the 4 Atan2 angle extractions per batch (no SIMD Atan2 intrinsic exists).
-    /// Safe to run in parallel across creatures!
+    /// Per-Creature SIMD Spring Relative Velocity Damping:
+    /// Damps relative velocity strictly along spring axes to absorb internal whip/recoil oscillations
+    /// without affecting global world-space movement velocity.
+    /// </summary>
+    public static void ApplySpringDampingSIMD(
+        List<int> springIndices,
+        SpringDataStore springs,
+        CellDataStore cells,
+        float dampingCoeff = 0.15f)
+    {
+        int count = springIndices.Count;
+        if (count == 0 || dampingCoeff <= 0.0001f) return;
+
+        Vector128<float> vDamp = Vector128.Create(dampingCoeff);
+        int simdEnd = count - (count % 4);
+
+        for (int i = 0; i < simdEnd; i += 4)
+        {
+            int s0 = springIndices[i], s1 = springIndices[i + 1], s2 = springIndices[i + 2], s3 = springIndices[i + 3];
+
+            int a0 = springs.CellAIndex[s0], b0 = springs.CellBIndex[s0];
+            int a1 = springs.CellAIndex[s1], b1 = springs.CellBIndex[s1];
+            int a2 = springs.CellAIndex[s2], b2 = springs.CellBIndex[s2];
+            int a3 = springs.CellAIndex[s3], b3 = springs.CellBIndex[s3];
+
+            Vector128<float> vAx = Vector128.Create(cells.Position[a0].X, cells.Position[a1].X, cells.Position[a2].X, cells.Position[a3].X);
+            Vector128<float> vAy = Vector128.Create(cells.Position[a0].Y, cells.Position[a1].Y, cells.Position[a2].Y, cells.Position[a3].Y);
+            Vector128<float> vBx = Vector128.Create(cells.Position[b0].X, cells.Position[b1].X, cells.Position[b2].X, cells.Position[b3].X);
+            Vector128<float> vBy = Vector128.Create(cells.Position[b0].Y, cells.Position[b1].Y, cells.Position[b2].Y, cells.Position[b3].Y);
+
+            Vector128<float> vAxisX = Vector128.Subtract(vAx, vBx);
+            Vector128<float> vAxisY = Vector128.Subtract(vAy, vBy);
+
+            Vector128<float> vLenSq = Vector128.Add(Vector128.Multiply(vAxisX, vAxisX), Vector128.Multiply(vAxisY, vAxisY));
+            Vector128<float> vLen = Vector128.Sqrt(vLenSq);
+            Vector128<float> vSafeLen = Vector128.Max(vLen, Vector128.Create(0.0001f));
+
+            Vector128<float> vNx = Vector128.Divide(vAxisX, vSafeLen);
+            Vector128<float> vNy = Vector128.Divide(vAxisY, vSafeLen);
+
+            Vector128<float> vVAx = Vector128.Create(cells.Velocity[a0].X, cells.Velocity[a1].X, cells.Velocity[a2].X, cells.Velocity[a3].X);
+            Vector128<float> vVAy = Vector128.Create(cells.Velocity[a0].Y, cells.Velocity[a1].Y, cells.Velocity[a2].Y, cells.Velocity[a3].Y);
+            Vector128<float> vVBx = Vector128.Create(cells.Velocity[b0].X, cells.Velocity[b1].X, cells.Velocity[b2].X, cells.Velocity[b3].X);
+            Vector128<float> vVBy = Vector128.Create(cells.Velocity[b0].Y, cells.Velocity[b1].Y, cells.Velocity[b2].Y, cells.Velocity[b3].Y);
+
+            Vector128<float> vRelVx = Vector128.Subtract(vVAx, vVBx);
+            Vector128<float> vRelVy = Vector128.Subtract(vVAy, vVBy);
+
+            // Dot(relVel, n)
+            Vector128<float> vVNorm = Vector128.Add(Vector128.Multiply(vRelVx, vNx), Vector128.Multiply(vRelVy, vNy));
+
+            Vector128<float> vWA = Vector128.Create(cells.InvMass[a0], cells.InvMass[a1], cells.InvMass[a2], cells.InvMass[a3]);
+            Vector128<float> vWB = Vector128.Create(cells.InvMass[b0], cells.InvMass[b1], cells.InvMass[b2], cells.InvMass[b3]);
+            Vector128<float> vWSum = Vector128.Max(Vector128.Add(vWA, vWB), Vector128.Create(0.0001f));
+
+            // Damping Impulse = (vNorm * dampingCoeff) / wSum
+            Vector128<float> vImpulseScalar = Vector128.Divide(Vector128.Multiply(vVNorm, vDamp), vWSum);
+
+            Vector128<float> vImpX = Vector128.Multiply(vNx, vImpulseScalar);
+            Vector128<float> vImpY = Vector128.Multiply(vNy, vImpulseScalar);
+
+            cells.Velocity[a0] -= new Vector2(vImpX.GetElement(0) * vWA.GetElement(0), vImpY.GetElement(0) * vWA.GetElement(0));
+            cells.Velocity[b0] += new Vector2(vImpX.GetElement(0) * vWB.GetElement(0), vImpY.GetElement(0) * vWB.GetElement(0));
+
+            cells.Velocity[a1] -= new Vector2(vImpX.GetElement(1) * vWA.GetElement(1), vImpY.GetElement(1) * vWA.GetElement(1));
+            cells.Velocity[b1] += new Vector2(vImpX.GetElement(1) * vWB.GetElement(1), vImpY.GetElement(1) * vWB.GetElement(1));
+
+            cells.Velocity[a2] -= new Vector2(vImpX.GetElement(2) * vWA.GetElement(2), vImpY.GetElement(2) * vWA.GetElement(2));
+            cells.Velocity[b2] += new Vector2(vImpX.GetElement(2) * vWB.GetElement(2), vImpY.GetElement(2) * vWB.GetElement(2));
+
+            cells.Velocity[a3] -= new Vector2(vImpX.GetElement(3) * vWA.GetElement(3), vImpY.GetElement(3) * vWA.GetElement(3));
+            cells.Velocity[b3] += new Vector2(vImpX.GetElement(3) * vWB.GetElement(3), vImpY.GetElement(3) * vWB.GetElement(3));
+        }
+
+        // Scalar Tail Loop
+        for (int i = simdEnd; i < count; i++)
+        {
+            int springIdx = springIndices[i];
+            int a = springs.CellAIndex[springIdx];
+            int b = springs.CellBIndex[springIdx];
+
+            Vector2 axis = cells.Position[a] - cells.Position[b];
+            float dist = axis.Length();
+            if (dist < 0.0001f) continue;
+
+            Vector2 n = axis / dist;
+            Vector2 relVel = cells.Velocity[a] - cells.Velocity[b];
+            float vNorm = relVel.Dot(n);
+
+            float wA = cells.InvMass[a];
+            float wB = cells.InvMass[b];
+            float wSum = wA + wB;
+            if (wSum <= 0f) continue;
+
+            Vector2 impulse = n * ((vNorm * dampingCoeff) / wSum);
+
+            cells.Velocity[a] -= impulse * wA;
+            cells.Velocity[b] += impulse * wB;
+        }
+    }
+
+    /// <summary>
+    /// Per-Creature 4-Lane SIMD XPBD Angular Hinge Solver
     /// </summary>
     public static void SolveAngularConstraintsSIMD(
         List<int> constraintIndices,
@@ -288,7 +388,7 @@ public static class PhysicsSIMDKernels
         Vector128<float> vDt2 = Vector128.Create(dt2);
         Vector128<float> vGlobalUnbend = Vector128.Create(globalUnbend);
         Vector128<float> vEps = Vector128.Create(0.0001f);
-        Vector128<float> vLenSqEps = Vector128.Create(0.00000001f); // (0.0001f)^2 degenerate-length guard
+        Vector128<float> vLenSqEps = Vector128.Create(0.00000001f);
         Vector128<float> vErrorThreshold = Vector128.Create(0.001f);
         Vector128<float> vZero = Vector128<float>.Zero;
         Vector128<float> vOne = Vector128.Create(1.0f);
@@ -320,7 +420,6 @@ public static class PhysicsSIMDKernels
             Vector128<float> vCy = Vector128.Create(cells.Position[c0].Y, cells.Position[c1].Y, cells.Position[c2].Y,
                 cells.Position[c3].Y);
 
-            // u = A - B, v = C - B
             Vector128<float> vUx = Vector128.Subtract(vAx, vBx);
             Vector128<float> vUy = Vector128.Subtract(vAy, vBy);
             Vector128<float> vVx = Vector128.Subtract(vCx, vBx);
@@ -331,28 +430,23 @@ public static class PhysicsSIMDKernels
             Vector128<float> vLenVSq =
                 Vector128.Add(Vector128.Multiply(vVx, vVx), Vector128.Multiply(vVy, vVy));
 
-            // Branchless degenerate-length guard (replaces scalar len < 0.0001f early-out)
             Vector128<float> vSafeLenUSq = Vector128.Max(vLenUSq, vLenSqEps);
             Vector128<float> vSafeLenVSq = Vector128.Max(vLenVSq, vLenSqEps);
 
-            // Signed current angle via cross/dot
             Vector128<float> vCross =
                 Vector128.Subtract(Vector128.Multiply(vUx, vVy), Vector128.Multiply(vUy, vVx));
             Vector128<float> vDot =
                 Vector128.Add(Vector128.Multiply(vUx, vVx), Vector128.Multiply(vUy, vVy));
 
-            // Atan2 per lane (no SIMD intrinsic exists) + wrap to [-pi, pi]
             float e0 = WrapAngle(MathF.Atan2(vCross.GetElement(0), vDot.GetElement(0)) - constraints.RestAngle[g0]);
             float e1 = WrapAngle(MathF.Atan2(vCross.GetElement(1), vDot.GetElement(1)) - constraints.RestAngle[g1]);
             float e2 = WrapAngle(MathF.Atan2(vCross.GetElement(2), vDot.GetElement(2)) - constraints.RestAngle[g2]);
             float e3 = WrapAngle(MathF.Atan2(vCross.GetElement(3), vDot.GetElement(3)) - constraints.RestAngle[g3]);
             Vector128<float> vAngleError = Vector128.Create(e0, e1, e2, e3);
 
-            // Branchless negligible-error skip (replaces scalar |error| < 0.001f early-out)
             Vector128<float> skipMask = Vector128.LessThan(Vector128.Abs(vAngleError), vErrorThreshold);
             vAngleError = Vector128.ConditionalSelect<float>(skipMask, vZero, vAngleError);
 
-            // Corrected Perpendicular Gradients (True Angle Derivatives)
             Vector128<float> vGradAx = Vector128.Divide(vUy, vSafeLenUSq);
             Vector128<float> vGradAy = Vector128.Divide(Vector128.Negate(vUx), vSafeLenUSq);
             Vector128<float> vGradCx = Vector128.Divide(Vector128.Negate(vVy), vSafeLenVSq);
@@ -379,7 +473,6 @@ public static class PhysicsSIMDKernels
                     Vector128.Add(Vector128.Multiply(vGradCx, vGradCx),
                         Vector128.Multiply(vGradCy, vGradCy))));
 
-            // XPBD: compliance = 1 / max(stiffness * globalUnbend, eps); deltaLambda = -error / (sumGradients + compliance / dt2)
             Vector128<float> vStiffness = Vector128.Create(constraints.BaseStiffness[g0], constraints.BaseStiffness[g1],
                 constraints.BaseStiffness[g2], constraints.BaseStiffness[g3]);
             Vector128<float> vEffStiff =
@@ -389,7 +482,6 @@ public static class PhysicsSIMDKernels
             Vector128<float> vDeltaLambda =
                 Vector128.Divide(Vector128.Negate(vAngleError), Vector128.Add(vSumGradients, vAlphaTilde));
 
-            // Apply direct positional corrections
             cells.Position[a0] += new Godot.Vector2(
                 vGradAx.GetElement(0) * vWA.GetElement(0) * vDeltaLambda.GetElement(0),
                 vGradAy.GetElement(0) * vWA.GetElement(0) * vDeltaLambda.GetElement(0));
@@ -431,7 +523,6 @@ public static class PhysicsSIMDKernels
                 vGradCy.GetElement(3) * vWC.GetElement(3) * vDeltaLambda.GetElement(3));
         }
 
-        // Scalar Tail Loop (exact port of the legacy per-constraint solver)
         for (int i = simdEnd; i < count; i++)
         {
             int g = constraintIndices[i];
@@ -490,9 +581,7 @@ public static class PhysicsSIMDKernels
     }
 
     /// <summary>
-    /// Precision-Safe Ultra-Fast SoA 2D Shape Matching Kernel:
-    /// Uses relative positions (r = pos - comCurrent) to eliminate 32-bit floating point cancellation,
-    /// while keeping trigonometric hoisting and flat array traversal.
+    /// Precision-Safe Ultra-Fast SoA 2D Shape Matching Kernel
     /// </summary>
     public static void ApplyShapeMatchingSoA(
         ClusterDataStore clusters,
@@ -511,7 +600,6 @@ public static class PhysicsSIMDKernels
             int size = clusters.ClusterSize[c];
             int end = offset + size;
 
-            // 1. Calculate Exact Current Center of Mass
             Vector2 comCurrent = Vector2.Zero;
             float totalMass = 0f;
 
@@ -526,8 +614,6 @@ public static class PhysicsSIMDKernels
             if (totalMass <= 0.0001f) continue;
             comCurrent /= totalMass;
 
-            // 2. Accumulate Covariance Matrix using relative position r = pos - comCurrent
-            // (Prevents catastrophic 32-bit floating point cancellation in world coordinates!)
             float a00 = 0f, a01 = 0f, a10 = 0f, a11 = 0f;
 
             for (int i = offset; i < end; i++)
@@ -544,14 +630,11 @@ public static class PhysicsSIMDKernels
                 a11 += m * r.Y * q.Y;
             }
 
-            // 3. Optimal Rotation Angle
             float optimalAngle = MathF.Atan2(a10 - a01, a00 + a11);
 
-            // 4. Trigonometric Hoisting
             float cos = MathF.Cos(optimalAngle);
             float sin = MathF.Sin(optimalAngle);
 
-            // 5. Apply Position Corrections
             for (int i = offset; i < end; i++)
             {
                 int cellIdx = clusters.CellIndices[i];
@@ -563,9 +646,21 @@ public static class PhysicsSIMDKernels
                 float rotY = q.X * sin + q.Y * cos;
 
                 Vector2 goalPos = comCurrent + new Vector2(rotX, rotY);
-                Vector2 correction = (goalPos - cells.Position[cellIdx]) * effectiveAlpha;
+                Vector2 diff = goalPos - cells.Position[cellIdx];
+                float distSq = diff.LengthSquared();
 
-                cells.Position[cellIdx] += correction;
+                if (distSq > 0.000001f)
+                {
+                    float dist = MathF.Sqrt(distSq);
+                    float cellRadius = cells.Radius[cellIdx];
+
+                    float stretchRatio = dist / MathF.Max(cellRadius, 0.001f);
+                    float progressiveMultiplier = 1.0f + (stretchRatio * stretchRatio * 3.0f);
+
+                    float alpha = MathF.Min(effectiveAlpha * progressiveMultiplier, 1.0f);
+
+                    cells.Position[cellIdx] += diff * alpha;
+                }
             }
         }
     }

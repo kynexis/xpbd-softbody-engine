@@ -292,6 +292,17 @@ public partial class CreaturePhysicsManager : Node
             _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
 
             PhysicsSIMDKernels.DeriveVelocitySIMD(Cells, totalCellCount, subDelta);
+
+            // --- SPRING AXIS VELOCITY DAMPING PASS ---
+            // Damps internal spring recoil oscillations without reducing overall swimming speed
+            Parallel.For(0, _creatures.Count, c =>
+            {
+                PhysicsSIMDKernels.ApplySpringDampingSIMD(
+                    _creatures[c].SpringIndices, 
+                    Springs, 
+                    Cells, 
+                    dampingCoeff: 0.15f);
+            });
         }
 
         // --- STEP 3: Debris Rotting Decay & System Updates ---
