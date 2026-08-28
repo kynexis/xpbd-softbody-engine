@@ -1,7 +1,3 @@
-Here is the updated **README.md** updated with your real-world benchmark metrics.
-
-***
-
 # Real-Time SIMD-Accelerated XPBD Soft-Body Engine
 
 A high-performance, real-time 2D soft-body physics engine built in C# (.NET 8 SIMD) and integrated with Godot 4. Designed specifically for complex, deformable organic entities, this engine combines Extended Position-Based Dynamics (XPBD), hardware vectorization, Data-Oriented Architecture (Structure of Arrays), and thermal/electrical diffusion networks into a unified multi-threaded simulation.
