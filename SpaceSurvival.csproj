@@ -11,6 +11,7 @@
     <Content Include="assets\shaders\voltage_glow.gdshader" />
     <Content Include="assets\shaders\voltage_glow.gdshader.uid" />
     <Content Include="Main.tscn" />
+    <Content Include="README.md" />
     <Content Include="src\Core\CellData.cs.uid" />
     <Content Include="src\Core\CellProperties.cs.uid" />
     <Content Include="src\Core\HexGrid.cs.uid" />
