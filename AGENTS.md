@@ -11,7 +11,7 @@
 
 - Godot builds the C# assembly automatically. Manual build: `dotnet build "Space Survival.csproj"` (note the **space** in the filename)
 - Build output goes to `.godot/mono/temp/bin/Debug/` (gitignored); no `obj/` or `bin/` is created at the project root
-- **`SpaceSurvival.csproj` / `SpaceSurvival.sln` are stale duplicates** — do not build them. `project.godot` sets `assembly_name="Space Survival"`, so Godot only uses `Space Survival.csproj`
+- The project has a **single solution**: `Space Survival.sln` / `Space Survival.csproj` (with the space), matching `project.godot`'s `assembly_name="Space Survival"`. A Rider-generated duplicate (`SpaceSurvival.*`, no space) was removed before publishing.
 - No `NuGet.config` is checked in — restore uses the default nuget.org feed. (The original development machine used a machine-local feed via a gitignored `NuGet.config`; remove any such local file before restoring.)
 - No `godot` CLI on PATH; run the game through the Godot editor
 
