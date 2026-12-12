@@ -12,7 +12,7 @@
 - Godot builds the C# assembly automatically. Manual build: `dotnet build "Space Survival.csproj"` (note the **space** in the filename)
 - Build output goes to `.godot/mono/temp/bin/Debug/` (gitignored); no `obj/` or `bin/` is created at the project root
 - **`SpaceSurvival.csproj` / `SpaceSurvival.sln` are stale duplicates** — do not build them. `project.godot` sets `assembly_name="Space Survival"`, so Godot only uses `Space Survival.csproj`
-- NuGet restores **only** from the local feed `/home/founder/nuget-local` (`NuGet.config` disables nuget.org). If a package is missing there, restore fails — add the nupkg to the local feed
+- No `NuGet.config` is checked in — restore uses the default nuget.org feed. (The original development machine used a machine-local feed via a gitignored `NuGet.config`; remove any such local file before restoring.)
 - No `godot` CLI on PATH; run the game through the Godot editor
 
 ## Entrypoints & flow

@@ -18,3 +18,9 @@ mono_crash.*
 # System / OS ignores
 .DS_Store
 Thumbs.db
+
+# Machine-local NuGet feed config (dev machine only; restore uses nuget.org by default)
+NuGet.config
+
+# Rider user settings
+*.user

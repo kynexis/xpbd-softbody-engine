@@ -1,7 +1,3 @@
-Here is the updated **README.md** updated with your real-world benchmark metrics.
-
-***
-
 # Real-Time SIMD-Accelerated XPBD Soft-Body Engine
 
 A high-performance, real-time 2D soft-body physics engine built in C# (.NET 8 SIMD) and integrated with Godot 4. Designed specifically for complex, deformable organic entities, this engine combines Extended Position-Based Dynamics (XPBD), hardware vectorization, Data-Oriented Architecture (Structure of Arrays), and thermal/electrical diffusion networks into a unified multi-threaded simulation.
@@ -214,12 +210,33 @@ Visual representation bypasses standard Godot node transforms entirely:
 │   ├── HexGrid.cs              # Axial-to-world coordinate transformations
 │   └── MemoryMarshalExtensions.cs # Zero-copy memory reinterpret casting utilities
 │
-└── Creatures/
-    ├── Creature.cs             # Soft-body entity container, input processing, & rendering
-    ├── CreatureBuilder.cs      # Hexagonal blueprint generator & topology binder
-    ├── CreatureSystemsManager.cs # Multi-layer conduction networks & thermal AoE
-    └── Physics/
-        ├── CreaturePhysicsManager.cs # Substep orchestrator, profiler, & execution loop
-        ├── PhysicsSIMDKernels.cs     # Vectorized (.NET SIMD) physics kernels
-        └── CreatureForceManager.cs   # SDF wall collision solver & fluid drag
+├── Creatures/
+│   ├── Creature.cs             # Soft-body entity container, input processing, & rendering
+│   ├── CreatureBuilder.cs      # Hexagonal blueprint generator & topology binder
+│   ├── CreatureSystemsManager.cs # Multi-layer conduction networks & thermal AoE
+│   └── Physics/
+│       ├── CreaturePhysicsManager.cs # Substep orchestrator, profiler, & execution loop
+│       ├── PhysicsSIMDKernels.cs     # Vectorized (.NET SIMD) physics kernels
+│       └── CreatureForceManager.cs   # SDF wall collision solver & fluid drag
+
+├── CreatureEditor/
+│   ├── EditorRoot.cs           # Editor scene controller
+│   ├── DrawingCanvas.cs        # Blueprint drawing surface
+│   └── BlueprintController.cs  # Hex blueprint construction & validation
+│
+├── UI/
+│   ├── MainMenu.cs             # Main menu scene controller
+│   └── CreatureDataBus.cs      # Autoload: blueprint save/load & scene handoff
+│
+└── World/
+    ├── SpaceWorld.cs           # Root world node
+    ├── WorldGridManager.cs     # Hex grid management
+    ├── WorldGridData.cs        # Grid data containers
+    └── WorldSDFData.cs         # SDF wall data for environmental collision
 ```
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE). The engine has no third-party runtime dependencies — only the Godot .NET SDK.
