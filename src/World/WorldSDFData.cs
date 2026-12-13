@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using Godot;
 
 namespace SpaceSurvival.World;
@@ -52,9 +53,9 @@ public class WorldSDFData
         int x1 = x0 + 1;
         int y1 = y0 + 1;
 
-        // Smoothstep curve: f(t) = 3t^2 - 2t^3
-        float fx = Mathf.SmoothStep(0f, 1f, tx - x0);
-        float fy = Mathf.SmoothStep(0f, 1f, ty - y0);
+        // Bilinear interpolation matches GPU filter_linear and avoids zero-gradient ridges at tile boundaries
+        float fx = tx - x0;
+        float fy = ty - y0;
 
         float d00 = GetDistance(x0, y0);
         float d10 = GetDistance(x1, y0);
@@ -132,11 +133,10 @@ public class WorldSDFData
 
     private void ApplySmoothingPass(int minX, int maxX, int minY, int maxY)
     {
-        // Ensure boundaries are safely padded for 3x3 sampling
-        minX = Math.Max(1, minX);
-        maxX = Math.Min(Width - 2, maxX);
-        minY = Math.Max(1, minY);
-        maxY = Math.Min(Height - 2, maxY);
+        minX = Math.Clamp(minX, 0, Width - 1);
+        maxX = Math.Clamp(maxX, 0, Width - 1);
+        minY = Math.Clamp(minY, 0, Height - 1);
+        maxY = Math.Clamp(maxY, 0, Height - 1);
 
         for (int y = minY; y <= maxY; y++)
         {
@@ -147,10 +147,10 @@ public class WorldSDFData
 
                 for (int dy = -1; dy <= 1; dy++)
                 {
+                    int ny = Math.Clamp(y + dy, 0, Height - 1);
                     for (int dx = -1; dx <= 1; dx++)
                     {
-                        int nx = x + dx;
-                        int ny = y + dy;
+                        int nx = Math.Clamp(x + dx, 0, Width - 1);
 
                         // 3x3 Gaussian kernel weights
                         float weight = (dx == 0 && dy == 0) ? 0.36f : ((dx == 0 || dy == 0) ? 0.12f : 0.04f);
@@ -165,19 +165,19 @@ public class WorldSDFData
     }
 
     /// <summary>
+    /// Export SDF scalar values as a 32-bit Float Image for GPU texture creation or in-place updates.
+    /// </summary>
+    public Image CreateSDFImage()
+    {
+        byte[] bytes = MemoryMarshal.AsBytes(_smoothedDistances.AsSpan()).ToArray();
+        return Image.CreateFromData(Width, Height, false, Image.Format.Rf, bytes);
+    }
+
+    /// <summary>
     /// Export SDF scalar values as a 32-bit Float ImageTexture for GPU Shader Rendering.
     /// </summary>
     public ImageTexture CreateSDFTexture()
     {
-        var img = Image.CreateEmpty(Width, Height, false, Image.Format.Rf);
-        for (int y = 0; y < Height; y++)
-        {
-            for (int x = 0; x < Width; x++)
-            {
-                float d = GetDistance(x, y);
-                img.SetPixel(x, y, new Color(d, 0, 0, 1));
-            }
-        }
-        return ImageTexture.CreateFromImage(img);
+        return ImageTexture.CreateFromImage(CreateSDFImage());
     }
 }

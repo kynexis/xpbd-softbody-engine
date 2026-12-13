@@ -42,6 +42,76 @@ public partial class CreaturePhysicsManager : Node
     private readonly CreatureForceManager _forceManager = new CreatureForceManager();
     private readonly CreatureSystemsManager _systemsManager = new CreatureSystemsManager();
 
+    // Race-free collision accumulation buffers
+    private Vector2[] _collisionCorrections = Array.Empty<Vector2>();
+    private float[] _collisionDamage = Array.Empty<float>();
+
+    // Global MultiMesh renderer for all cells across all creatures/debris
+    private MultiMeshInstance2D _globalMultiMeshInstance = null!;
+    private float[] _multimeshBuffer = Array.Empty<float>();
+    private static Shader _cellCircleShader;
+    private readonly Stopwatch _renderStopwatch = new Stopwatch();
+
+    public override void _Ready()
+    {
+        SetupGlobalMultiMesh();
+    }
+
+    private void SetupGlobalMultiMesh()
+    {
+        if (_globalMultiMeshInstance != null) return;
+
+        _cellCircleShader ??= new Shader
+        {
+            Code = @"
+shader_type canvas_item;
+
+void fragment() {
+    vec2 center = vec2(0.5, 0.5);
+    float dist = distance(UV, center);
+
+    float aa = max(fwidth(dist) * 0.75, 0.005);
+    float alpha = 1.0 - smoothstep(0.50 - aa, 0.50, dist);
+    if (alpha <= 0.0) discard;
+
+    vec2 highlightCenter = center + vec2(-0.12, -0.12);
+    float highlightDist = distance(UV, highlightCenter);
+    float highlightMask = 1.0 - smoothstep(0.12, 0.15, highlightDist);
+
+    vec4 baseCol = COLOR;
+    vec3 highlightRGB = vec3(1.0, 1.0, 1.0);
+
+    vec3 finalRGB = mix(baseCol.rgb, highlightRGB, highlightMask * 0.4);
+    COLOR = vec4(finalRGB, baseCol.a * alpha);
+}
+"
+        };
+
+        const int initialInstances = 256;
+        var multiMesh = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform2D,
+            UseColors = true,
+            Mesh = new QuadMesh { Size = new Vector2(1f, 1f) },
+            InstanceCount = initialInstances,
+            VisibleInstanceCount = 0
+        };
+
+        _multimeshBuffer = new float[initialInstances * 12];
+
+        _globalMultiMeshInstance = new MultiMeshInstance2D
+        {
+            Name = "GlobalCellMultiMesh",
+            Multimesh = multiMesh,
+            Material = new ShaderMaterial { Shader = _cellCircleShader },
+            ShowBehindParent = true,
+            ZIndex = -1,
+            TopLevel = true
+        };
+
+        AddChild(_globalMultiMeshInstance);
+    }
+
     public void Initialize(WorldGridData grid, WorldSDFData sdf, float tileSize)
     {
         Grid = grid;
@@ -57,6 +127,7 @@ public partial class CreaturePhysicsManager : Node
         {
             _creatures.Add(creature);
             _creatureByIdMap[creature.CreatureId] = creature;
+            creature.PhysicsManager = this;
         }
     }
 
@@ -141,25 +212,28 @@ public partial class CreaturePhysicsManager : Node
         _profTimer += clampedDelta;
         bool shouldReport = _profTimer >= 1.0f;
 
-        // --- STEP 1: Spatial Grid & Surface Cell Setup ---
+        // --- STEP 1: Cell Orientations & Collision Buffer Capacity ---
         _profStopwatch.Restart();
-        _spatialGrid.Clear();
-        _allSurfaceCellIndices.Clear();
-
         int totalCellCount = Cells.Count;
-        for (int i = 0; i < totalCellCount; i++)
+        if (_collisionCorrections.Length < Cells.Capacity)
         {
-            if (Cells.IsSurfaceCell[i])
-            {
-                _spatialGrid.RegisterCell(i, Cells.Position[i]);
-                _allSurfaceCellIndices.Add(i);
-            }
+            _collisionCorrections = new Vector2[Cells.Capacity];
+            _collisionDamage = new float[Cells.Capacity];
         }
 
         Parallel.For(0, _creatures.Count, c =>
         {
             _creatures[c].UpdateCellOrientations(Cells);
         });
+
+        for (int c = 0; c < _creatures.Count; c++)
+        {
+            var creature = _creatures[c];
+            if (creature.IsPlayerControlled)
+            {
+                creature.ProcessPlayerWASDInput(Cells, clampedDelta);
+            }
+        }
 
         _timeGridClear = _profStopwatch.Elapsed.TotalMilliseconds;
 
@@ -176,13 +250,9 @@ public partial class CreaturePhysicsManager : Node
         {
             for (int c = 0; c < _creatures.Count; c++)
             {
-                var creature = _creatures[c];
-                if (creature.IsPlayerControlled)
-                {
-                    creature.ProcessPlayerWASDInput(Cells);
-                }
-                creature.ApplySteeringForces(Cells);
+                _creatures[c].ApplySteeringForces(Cells);
             }
+            _forceManager.ApplyFluidDrag(Cells, totalCellCount, 1.0f);
 
             _profStopwatch.Restart();
             PhysicsSIMDKernels.IntegrateAndPredictParallelSIMD(Cells, totalCellCount, subDelta);
@@ -219,6 +289,20 @@ public partial class CreaturePhysicsManager : Node
             _timeSprings += _profStopwatch.Elapsed.TotalMilliseconds;
 
             _profStopwatch.Restart();
+            _spatialGrid.Clear();
+            _allSurfaceCellIndices.Clear();
+            for (int i = 0; i < totalCellCount; i++)
+            {
+                if (Cells.IsSurfaceCell[i])
+                {
+                    _spatialGrid.RegisterCell(i, Cells.Position[i]);
+                    _allSurfaceCellIndices.Add(i);
+                }
+            }
+
+            const float collisionStiffness = 0.50f;
+            const float spikeDamageRate = 8.0f;
+
             Parallel.For(0, _allSurfaceCellIndices.Count, indexA =>
             {
                 int cellA = _allSurfaceCellIndices[indexA];
@@ -226,7 +310,11 @@ public partial class CreaturePhysicsManager : Node
                 int parentA = Cells.ParentCreatureId[cellA];
                 float radiusA = Cells.Radius[cellA];
                 float wA = Cells.InvMass[cellA];
-                
+                CellType typeA = Cells.Type[cellA];
+
+                Vector2 totalCorrectionA = Vector2.Zero;
+                float totalDamageA = 0f;
+
                 var (gridX, gridY) = _spatialGrid.GetGridCoords(posA);
 
                 for (int dx = -1; dx <= 1; dx++)
@@ -238,7 +326,7 @@ public partial class CreaturePhysicsManager : Node
 
                         while (cellB != -1)
                         {
-                            if (cellA < cellB && parentA != Cells.ParentCreatureId[cellB])
+                            if (cellA != cellB && parentA != Cells.ParentCreatureId[cellB])
                             {
                                 Vector2 axis = posA - Cells.Position[cellB];
                                 float distSq = axis.LengthSquared();
@@ -255,28 +343,12 @@ public partial class CreaturePhysicsManager : Node
 
                                     if (wSum > 0f)
                                     {
-                                        float collisionStiffness = 0.50f;
-                                        Vector2 correctionA = direction * (overlap * collisionStiffness) * (wA / wSum);
-                                        Vector2 correctionB = direction * (overlap * collisionStiffness) * (wB / wSum);
-
-                                        Cells.Position[cellA] += correctionA;
-                                        Cells.Position[cellB] -= correctionB;
+                                        totalCorrectionA += direction * (overlap * collisionStiffness) * (wA / wSum);
                                     }
 
-                                    float spikeDamageRate = 8.0f;
-
-                                    if (Cells.Type[cellA] == CellType.Spike && Cells.Type[cellB] != CellType.Spike)
+                                    if (Cells.Type[cellB] == CellType.Spike && typeA != CellType.Spike)
                                     {
-                                        float dmg = spikeDamageRate * subDelta;
-                                        Cells.Health[cellB] = MathF.Max(0f, Cells.Health[cellB] - dmg);
-                                        Cells.DamageCooldownTimer[cellB] = 2.0f;
-                                    }
-
-                                    if (Cells.Type[cellB] == CellType.Spike && Cells.Type[cellA] != CellType.Spike)
-                                    {
-                                        float dmg = spikeDamageRate * subDelta;
-                                        Cells.Health[cellA] = MathF.Max(0f, Cells.Health[cellA] - dmg);
-                                        Cells.DamageCooldownTimer[cellA] = 2.0f;
+                                        totalDamageA += spikeDamageRate * subDelta;
                                     }
                                 }
                             }
@@ -284,11 +356,33 @@ public partial class CreaturePhysicsManager : Node
                         }
                     }
                 }
+
+                _collisionCorrections[cellA] = totalCorrectionA;
+                _collisionDamage[cellA] = totalDamageA;
             });
+
+            for (int i = 0; i < _allSurfaceCellIndices.Count; i++)
+            {
+                int cell = _allSurfaceCellIndices[i];
+                Vector2 corr = _collisionCorrections[cell];
+                if (corr != Vector2.Zero)
+                {
+                    Cells.Position[cell] += corr;
+                    _collisionCorrections[cell] = Vector2.Zero;
+                }
+
+                float dmg = _collisionDamage[cell];
+                if (dmg > 0f)
+                {
+                    Cells.Health[cell] = MathF.Max(0f, Cells.Health[cell] - dmg);
+                    Cells.DamageCooldownTimer[cell] = 2.0f;
+                    _collisionDamage[cell] = 0f;
+                }
+            }
             _timeCollisions += _profStopwatch.Elapsed.TotalMilliseconds;
 
             _profStopwatch.Restart();
-            _forceManager.ApplyEnvironmentalForces(Cells, totalCellCount, SDF, Grid, TileSize, 1.0f);
+            _forceManager.ResolveSDFWallCollisionsXPBD(Cells, totalCellCount, SDF, TileSize, subDelta);
             _timeSDF += _profStopwatch.Elapsed.TotalMilliseconds;
 
             PhysicsSIMDKernels.DeriveVelocitySIMD(Cells, totalCellCount, subDelta);
@@ -301,7 +395,8 @@ public partial class CreaturePhysicsManager : Node
                     _creatures[c].SpringIndices, 
                     Springs, 
                     Cells, 
-                    dampingCoeff: 0.15f);
+                    subDelta,
+                    dampingRate: 75.0f);
             });
         }
 
@@ -368,20 +463,13 @@ public partial class CreaturePhysicsManager : Node
 
             if (creature.CellIndices.Count == 0)
             {
+                _creatureByIdMap.Remove(creature.CreatureId);
                 creature.QueueFree();
                 _creatures.RemoveAt(c);
                 continue;
             }
         }
         _timeSystems = _profStopwatch.Elapsed.TotalMilliseconds;
-
-        // --- STEP 4: Render Instance Transfers ---
-        _profStopwatch.Restart();
-        for (int c = 0; c < _creatures.Count; c++)
-        {
-            _creatures[c].UpdateRenderInstances(Cells);
-        }
-        _timeRenderDraw = _profStopwatch.Elapsed.TotalMilliseconds;
 
         if (shouldReport)
         {
@@ -397,5 +485,123 @@ public partial class CreaturePhysicsManager : Node
             GD.Print($"TOTAL SUBSTEP SIM TIME : {(_timeSprings + _timeCollisions + _timeSDF + _timePhysicsIntegration):F2} ms");
             GD.Print("=================================================");
         }
+    }
+
+    public override void _Process(double delta)
+    {
+        _renderStopwatch.Restart();
+        UpdateGlobalMultiMesh();
+        _timeRenderDraw = _renderStopwatch.Elapsed.TotalMilliseconds;
+    }
+
+    private void UpdateGlobalMultiMesh()
+    {
+        if (_globalMultiMeshInstance == null || _globalMultiMeshInstance.Multimesh == null) return;
+        var mm = _globalMultiMeshInstance.Multimesh;
+
+        int totalCount = 0;
+        for (int c = 0; c < _creatures.Count; c++)
+        {
+            totalCount += _creatures[c].CellIndices.Count;
+        }
+
+        if (totalCount == 0)
+        {
+            mm.VisibleInstanceCount = 0;
+            return;
+        }
+
+        if (totalCount > mm.InstanceCount)
+        {
+            int newCapacity = Math.Max(256, mm.InstanceCount);
+            while (newCapacity < totalCount) newCapacity *= 2;
+            mm.InstanceCount = newCapacity;
+        }
+
+        mm.VisibleInstanceCount = totalCount;
+
+        const int floatsPerInstance = 12;
+        int requiredBufferSize = mm.InstanceCount * floatsPerInstance;
+        if (_multimeshBuffer.Length != requiredBufferSize)
+        {
+            _multimeshBuffer = new float[requiredBufferSize];
+        }
+
+        Color rotColor = new Color(0.22f, 0.20f, 0.18f, 0.85f);
+        Color heatGlowColor = new Color(1.0f, 0.35f, 0.05f);
+        Color voltGlowColor = new Color(0.20f, 0.90f, 1.0f);
+
+        float minX = float.MaxValue;
+        float minY = float.MaxValue;
+        float maxX = float.MinValue;
+        float maxY = float.MinValue;
+
+        int instanceIdx = 0;
+        for (int c = 0; c < _creatures.Count; c++)
+        {
+            var creature = _creatures[c];
+            bool isDebris = creature.IsDebris;
+            var cellIndices = creature.CellIndices;
+
+            for (int i = 0; i < cellIndices.Count; i++)
+            {
+                int idx = cellIndices[i];
+                int offset = instanceIdx * floatsPerInstance;
+                instanceIdx++;
+
+                Vector2 worldPos = Cells.Position[idx];
+                float radius = Cells.Radius[idx];
+                float diameter = radius * 2.0f;
+
+                if (worldPos.X - radius < minX) minX = worldPos.X - radius;
+                if (worldPos.Y - radius < minY) minY = worldPos.Y - radius;
+                if (worldPos.X + radius > maxX) maxX = worldPos.X + radius;
+                if (worldPos.Y + radius > maxY) maxY = worldPos.Y + radius;
+
+                Color baseColor = CellProperties.Properties[Cells.Type[idx]].DrawColor;
+                float health = Cells.Health[idx];
+
+                if (isDebris)
+                {
+                    baseColor = baseColor.Lerp(rotColor, 1.0f - health);
+                }
+
+                // Desaturate and darken in RGB directly (avoids per-cell HSV conversions)
+                float lum = baseColor.R * 0.299f + baseColor.G * 0.587f + baseColor.B * 0.114f;
+                float brightness = 0.3f + 0.7f * health;
+                float r = Mathf.Lerp(lum, baseColor.R, health) * brightness;
+                float g = Mathf.Lerp(lum, baseColor.G, health) * brightness;
+                float b = Mathf.Lerp(lum, baseColor.B, health) * brightness;
+                Color healthColor = new Color(r, g, b, baseColor.A);
+
+                float heatFactor = Mathf.Clamp((Cells.Temperature[idx] - 30f) / 140f, 0f, 1f);
+                float voltFactor = Mathf.Clamp(Cells.Voltage[idx] / 20.0f, 0f, 1f);
+
+                Color finalColor = healthColor
+                    .Lerp(heatGlowColor, heatFactor * 0.85f)
+                    .Lerp(voltGlowColor, voltFactor * 0.75f);
+
+                _multimeshBuffer[offset + 0] = diameter;
+                _multimeshBuffer[offset + 1] = 0f;
+                _multimeshBuffer[offset + 2] = 0f;
+                _multimeshBuffer[offset + 3] = worldPos.X;
+
+                _multimeshBuffer[offset + 4] = 0f;
+                _multimeshBuffer[offset + 5] = diameter;
+                _multimeshBuffer[offset + 6] = 0f;
+                _multimeshBuffer[offset + 7] = worldPos.Y;
+
+                _multimeshBuffer[offset + 8] = finalColor.R;
+                _multimeshBuffer[offset + 9] = finalColor.G;
+                _multimeshBuffer[offset + 10] = finalColor.B;
+                _multimeshBuffer[offset + 11] = finalColor.A;
+            }
+        }
+
+        mm.CustomAabb = new Aabb(
+            new Vector3(minX, minY, -10f),
+            new Vector3(MathF.Max(1f, maxX - minX), MathF.Max(1f, maxY - minY), 20f));
+
+        RenderingServer.MultimeshSetBuffer(mm.GetRid(), _multimeshBuffer);
     }
 }

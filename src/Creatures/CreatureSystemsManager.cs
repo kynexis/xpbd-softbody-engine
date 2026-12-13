@@ -191,6 +191,12 @@ public class CreatureSystemsManager
 
             for (int targetIdx = 0; targetIdx < cellCount; targetIdx++)
             {
+                if (targetIdx == sourceIdx) continue;
+
+                Vector2 diff = cells.Position[targetIdx] - sourcePos;
+                float distSq = diff.LengthSquared();
+                if (distSq >= radiusSq || distSq <= 0.0001f) continue;
+
                 int targetParentId = cells.ParentCreatureId[targetIdx];
                 bool isSameCreature = (sourceParentId == targetParentId);
 
@@ -204,17 +210,11 @@ public class CreatureSystemsManager
 
                 if (teamMod <= 0.001f) continue;
 
-                Vector2 diff = cells.Position[targetIdx] - sourcePos;
-                float distSq = diff.LengthSquared();
+                float dist = Mathf.Sqrt(distSq);
+                float falloff = 1.0f - (dist / heatRadius); // Linear falloff
 
-                if (distSq < radiusSq && distSq > 0.0001f)
-                {
-                    float dist = Mathf.Sqrt(distSq);
-                    float falloff = 1.0f - (dist / heatRadius); // Linear falloff
-
-                    float radiatedHeat = excessTemp * falloff * 50.0f * teamMod * delta;
-                    cells.TemperatureDelta[targetIdx] += radiatedHeat / cells.HeatCapacity[targetIdx];
-                }
+                float radiatedHeat = excessTemp * falloff * 50.0f * teamMod * delta;
+                cells.TemperatureDelta[targetIdx] += radiatedHeat / cells.HeatCapacity[targetIdx];
             }
         }
     }

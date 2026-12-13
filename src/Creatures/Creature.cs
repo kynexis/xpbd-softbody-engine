@@ -83,21 +83,13 @@ public partial class Creature : Node2D
     private float CurrentThrustInput { get; set; }
     private float CurrentTurnInput { get; set; }
 
-    private MultiMeshInstance2D multiMeshInstance;
-    private float[] _multimeshBuffer = Array.Empty<float>();
-    private static Shader cellCircleShader;
+    public CreaturePhysicsManager PhysicsManager { get; set; }
 
-    private bool _prevDebugSprings = false;
-    private bool _prevDebugOrientations = false;
+    private bool _hadOverlayLastFrame = false;
 
     private float unifiedAngle = 0f;
 
     #endregion
-
-    public override void _Ready()
-    {
-        SetupMultiMesh();
-    }
 
     public void SetPlayerControlled(bool enabled)
     {
@@ -129,60 +121,7 @@ public partial class Creature : Node2D
         }
     }
 
-    public void SetupMultiMesh()
-    {
-        if (multiMeshInstance != null) return;
-
-        cellCircleShader ??= new Shader
-        {
-            Code = @"
-    shader_type canvas_item;
-
-    void fragment() {
-        vec2 center = vec2(0.5, 0.5);
-        float dist = distance(UV, center);
-        
-        float alpha = 1.0 - smoothstep(0.48, 0.50, dist);
-        if (alpha <= 0.0) discard;
-
-        vec2 highlightCenter = center + vec2(-0.12, -0.12);
-        float highlightDist = distance(UV, highlightCenter);
-        float highlightMask = 1.0 - smoothstep(0.12, 0.15, highlightDist);
-
-        vec4 baseCol = COLOR;
-        vec3 highlightRGB = vec3(1.0, 1.0, 1.0);
-        
-        vec3 finalRGB = mix(baseCol.rgb, highlightRGB, highlightMask * 0.4);
-        COLOR = vec4(finalRGB, baseCol.a * alpha);
-    }
-    "
-        };
-
-        var shaderMaterial = new ShaderMaterial { Shader = cellCircleShader };
-
-        var multiMesh = new MultiMesh
-        {
-            TransformFormat = MultiMesh.TransformFormatEnum.Transform2D,
-            UseColors = true,
-            Mesh = new QuadMesh { Size = new Vector2(1f, 1f) },
-            CustomAabb = new Aabb(new Vector3(-100000f, -100000f, -100000f), new Vector3(200000f, 200000f, 200000f)),
-            InstanceCount = 0
-        };
-
-        multiMeshInstance = new MultiMeshInstance2D
-        {
-            Name = "CellMultiMesh",
-            Multimesh = multiMesh,
-            Material = shaderMaterial,
-            ShowBehindParent = true,
-            ZIndex = -1,
-            TopLevel = true
-        };
-
-        AddChild(multiMeshInstance);
-    }
-
-    public void ProcessPlayerWASDInput(CellDataStore cells)
+    public void ProcessPlayerWASDInput(CellDataStore cells, float delta)
     {
         if (!IsPlayerControlled || IsDebris) return;
 
@@ -200,7 +139,6 @@ public partial class Creature : Node2D
         // Continuous Hold-Type Ability Activation via Spacebar
         if (Input.IsKeyPressed(Key.Space))
         {
-            float delta = (float)GetPhysicsProcessDeltaTime();
             for (int i = 0; i < CellIndices.Count; i++)
             {
                 int idx = CellIndices[i];
@@ -326,89 +264,13 @@ public partial class Creature : Node2D
         }
     }
 
-    public void UpdateRenderInstances(CellDataStore cells)
-    {
-        if (multiMeshInstance == null || multiMeshInstance.Multimesh == null) return;
-        var mm = multiMeshInstance.Multimesh;
-
-        int totalCount = CellIndices.Count;
-        if (totalCount == 0)
-        {
-            mm.InstanceCount = 0;
-            return;
-        }
-
-        if (mm.InstanceCount != totalCount)
-        {
-            mm.InstanceCount = totalCount;
-        }
-
-        int floatsPerInstance = 12;
-        int requiredBufferSize = totalCount * floatsPerInstance;
-
-        if (_multimeshBuffer.Length != requiredBufferSize)
-        {
-            _multimeshBuffer = new float[requiredBufferSize];
-        }
-
-        Color rotColor = new Color(0.22f, 0.20f, 0.18f, 0.85f);
-
-        for (int i = 0; i < CellIndices.Count; i++)
-        {
-            int idx = CellIndices[i];
-            int offset = i * floatsPerInstance;
-
-            Vector2 worldPos = cells.Position[idx];
-            float diameter = cells.Radius[idx] * 2.0f;
-
-            Color baseColor = CellProperties.Properties[cells.Type[idx]].DrawColor;
-            float health = cells.Health[idx];
-
-            if (IsDebris)
-            {
-                baseColor = baseColor.Lerp(rotColor, 1.0f - health);
-            }
-
-            Color healthColor = Color.FromHsv(baseColor.H, baseColor.S * health, baseColor.V * (0.3f + 0.7f * health), baseColor.A);
-
-            // Fiery Heat Glow
-            float heatFactor = Mathf.Clamp((cells.Temperature[idx] - 30f) / 140f, 0f, 1f);
-            Color heatGlowColor = new Color(1.0f, 0.35f, 0.05f);
-
-            // Electric Cyan Voltage Glow
-            float voltFactor = Mathf.Clamp(cells.Voltage[idx] / 20.0f, 0f, 1f);
-            Color voltGlowColor = new Color(0.20f, 0.90f, 1.0f);
-
-            Color finalColor = healthColor
-                .Lerp(heatGlowColor, heatFactor * 0.85f)
-                .Lerp(voltGlowColor, voltFactor * 0.75f);
-
-            _multimeshBuffer[offset + 0] = diameter;
-            _multimeshBuffer[offset + 1] = 0f;
-            _multimeshBuffer[offset + 2] = 0f;
-            _multimeshBuffer[offset + 3] = worldPos.X;
-
-            _multimeshBuffer[offset + 4] = 0f;
-            _multimeshBuffer[offset + 5] = diameter;
-            _multimeshBuffer[offset + 6] = 0f;
-            _multimeshBuffer[offset + 7] = worldPos.Y;
-
-            _multimeshBuffer[offset + 8] = finalColor.R;
-            _multimeshBuffer[offset + 9] = finalColor.G;
-            _multimeshBuffer[offset + 10] = finalColor.B;
-            _multimeshBuffer[offset + 11] = finalColor.A;
-        }
-
-        RenderingServer.MultimeshSetBuffer(mm.GetRid(), _multimeshBuffer);
-    }
-
     public override void _Process(double delta)
     {
-        var parentManager = GetParent() as CreaturePhysicsManager ??
-                            GetNodeOrNull<CreaturePhysicsManager>("../CreaturePhysicsManager");
-        if (parentManager != null && CellIndices.Count > 0)
+        PhysicsManager ??= GetParent() as CreaturePhysicsManager ??
+                           GetNodeOrNull<CreaturePhysicsManager>("../CreaturePhysicsManager");
+        if (PhysicsManager != null && CellIndices.Count > 0)
         {
-            Vector2 com = GetCenterOfMass(parentManager.Cells);
+            Vector2 com = GetCenterOfMass(PhysicsManager.Cells);
             GlobalPosition = com;
 
             if (_isPlayerControlled && _playerCamera != null)
@@ -417,11 +279,26 @@ public partial class Creature : Node2D
             }
         }
 
-        if (DrawThermalAoE || DebugDrawRadialSprings || DebugDrawCellOrientations || _prevDebugSprings || _prevDebugOrientations)
+        bool hasActiveHeatPump = false;
+        if (DrawThermalAoE && PhysicsManager != null)
+        {
+            var cells = PhysicsManager.Cells;
+            for (int i = 0; i < CellIndices.Count; i++)
+            {
+                int idx = CellIndices[i];
+                if (cells.Type[idx] == CellType.HeatPump && cells.Voltage[idx] > 0.1f)
+                {
+                    hasActiveHeatPump = true;
+                    break;
+                }
+            }
+        }
+
+        bool needsOverlay = DebugDrawRadialSprings || DebugDrawCellOrientations || hasActiveHeatPump;
+        if (needsOverlay || _hadOverlayLastFrame)
         {
             QueueRedraw();
-            _prevDebugSprings = DebugDrawRadialSprings;
-            _prevDebugOrientations = DebugDrawCellOrientations;
+            _hadOverlayLastFrame = needsOverlay;
         }
     }
 
@@ -429,7 +306,7 @@ public partial class Creature : Node2D
     {
         base._Draw();
 
-        var parentManager = GetParent() as CreaturePhysicsManager ??
+        var parentManager = PhysicsManager ?? GetParent() as CreaturePhysicsManager ??
                             GetNodeOrNull<CreaturePhysicsManager>("../CreaturePhysicsManager");
         if (parentManager == null) return;
 
@@ -1076,8 +953,6 @@ public partial class Creature : Node2D
             debris.RecalculateSurfaceFlags(cells);
             debris.RecalculateLocalCurls(cells);
             debris.RebuildClusters(cells);
-            debris.SetupMultiMesh();
-            debris.UpdateRenderInstances(cells);
         }
 
         RebuildClusters(cells);
@@ -1237,9 +1112,8 @@ public partial class Creature : Node2D
         var propsA = CellProperties.Properties[cells.Type[cellA]];
         var propsB = CellProperties.Properties[cells.Type[cellB]];
         float baseStiffness = (propsA.Stiffness + propsB.Stiffness) / 2.0f;
-        float effectiveStiffness = baseStiffness * GlobalStiffnessMultiplier;
 
-        int springIdx = springs.AddSpring(cellA, cellB, length, effectiveStiffness, maturity);
+        int springIdx = springs.AddSpring(cellA, cellB, length, baseStiffness, maturity);
         SpringIndices.Add(springIdx);
         connectedCellPairs.Add(GetPairKey(cellA, cellB));
     }

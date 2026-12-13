@@ -59,7 +59,7 @@ public partial class WorldGridManager : Node2D
             Position = Vector2.Zero,
             Size = new Vector2(GridWidth * TileSize, GridHeight * TileSize),
             Material = _sdfMaterial,
-            ZIndex = -1
+            ZIndex = -2
         };
 
         AddChild(_sdfVisualRect);
@@ -68,8 +68,15 @@ public partial class WorldGridManager : Node2D
     public void RefreshSDF()
     {
         SDF.RecalculateFull(Grid);
-        _sdfTexture = SDF.CreateSDFTexture();
-        _sdfMaterial?.SetShaderParameter("sdf_texture", _sdfTexture);
+        if (_sdfTexture != null)
+        {
+            _sdfTexture.Update(SDF.CreateSDFImage());
+        }
+        else
+        {
+            _sdfTexture = SDF.CreateSDFTexture();
+            _sdfMaterial?.SetShaderParameter("sdf_texture", _sdfTexture);
+        }
     }
 
     /// <summary>

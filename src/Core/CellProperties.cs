@@ -40,29 +40,10 @@ public class CellTypeProperties
 
     public float Stickiness { get; set; } = 0.0f;
     public float LightRadius { get; set; } = 0.0f;
-    
-    public ShaderMaterial VoltageGlowMaterial { get; set; }
 }
 
 public static class CellProperties
 {
-    public static Texture2D WhitePixelTexture { get; private set; }
-    
-    static CellProperties()
-    {
-        var image = Image.CreateEmpty(1, 1, false, Image.Format.Rgba8);
-        image.SetPixel(0, 0, Colors.White);
-        WhitePixelTexture = ImageTexture.CreateFromImage(image);
-
-        var voltageShader = GD.Load<Shader>("res://assets/shaders/voltage_glow.gdshader");
-        
-        foreach (var props in Properties.Values)
-        {
-            var material = new ShaderMaterial();
-            material.Shader = voltageShader;
-            props.VoltageGlowMaterial = material;
-        }
-    }
 
     public static readonly Dictionary<CellType, CellTypeProperties> Properties = new Dictionary<CellType, CellTypeProperties>
     {

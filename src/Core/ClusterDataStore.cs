@@ -15,7 +15,7 @@ public class ClusterDataStore
     public int[] ClusterOffset;
     public int[] ClusterSize;
 
-    public ClusterDataStore(int initialClusterCapacity = 8192, int initialCellCapacity = 65536)
+    public ClusterDataStore(int initialClusterCapacity = 32, int initialCellCapacity = 256)
     {
         Capacity = initialClusterCapacity;
         CellIndices = new int[initialCellCapacity];

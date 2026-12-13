@@ -117,20 +117,21 @@ public static class CreatureBuilder
         // --- Part 1C: Center Blueprint Positions ---
         Vector2 blueprintCenter = Vector2.Zero;
         float totalBlueprintMass = 0f;
-        creature.BlueprintCenter = blueprintCenter;
 
         for (int i = 0; i < creature.CellIndices.Count; i++)
         {
             int idx = creature.CellIndices[i];
-            cells.LocalBlueprintPosition[idx] -= blueprintCenter;
-            cells.Position[idx] = cells.LocalBlueprintPosition[idx];
-            cells.PreviousPosition[idx] = cells.Position[idx];
+            float m = cells.Mass[idx];
+            blueprintCenter += cells.LocalBlueprintPosition[idx] * m;
+            totalBlueprintMass += m;
         }
 
         if (totalBlueprintMass > 0.0001f)
         {
             blueprintCenter /= totalBlueprintMass;
         }
+
+        creature.BlueprintCenter = blueprintCenter;
 
         for (int i = 0; i < creature.CellIndices.Count; i++)
         {
@@ -163,12 +164,11 @@ public static class CreatureBuilder
                         connectionCounts[cellB] < propsB.Max_connections)
                     {
                         float baseStiffness = (propsA.Stiffness + propsB.Stiffness) / 2.0f;
-                        float effectiveStiffness = baseStiffness * creature.GlobalStiffnessMultiplier;
 
                         float restingLength = cells.LocalBlueprintPosition[cellA]
                             .DistanceTo(cells.LocalBlueprintPosition[cellB]);
 
-                        creature.AddSpring(cellA, cellB, restingLength, effectiveStiffness, springs);
+                        creature.AddSpring(cellA, cellB, restingLength, baseStiffness, springs);
                         connectionCounts[cellA]++;
                         connectionCounts[cellB]++;
                         processedPairs.Add(pairKey);
@@ -221,9 +221,8 @@ public static class CreatureBuilder
                         float unbendB = CellProperties.Properties[cells.Type[cellB]].Unbend;
                         float unbendC = CellProperties.Properties[cells.Type[cellC]].Unbend;
                         float avgUnbend = (unbendA + unbendB + unbendC) / 3.0f;
-                        float stiffness = avgUnbend * creature.GlobalUnbendMultiplier;
 
-                        int constraintIdx = constraints.AddConstraint(cellA, cellB, cellC, restAngle, stiffness);
+                        int constraintIdx = constraints.AddConstraint(cellA, cellB, cellC, restAngle, avgUnbend);
                         creature.ConstraintIndices.Add(constraintIdx);
                         createdAngularTriples.Add(tripleKey);
                     }
